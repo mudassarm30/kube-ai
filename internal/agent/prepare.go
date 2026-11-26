@@ -1,0 +1,157 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kube-ai/kube/internal/install"
+	"github.com/kube-ai/kube/internal/learn"
+	"github.com/kube-ai/kube/internal/llm"
+	"github.com/kube-ai/kube/internal/lock"
+)
+
+// Need is one tool a prompt requires.
+type Need struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+var toolNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
+
+// identifyTools asks the model which command-line tools the task needs.
+func identifyTools(model llm.Provider, prompt string) ([]Need, error) {
+	lf, _ := lock.Load()
+	var known []string
+	for _, n := range install.Names() {
+		known = append(known, fmt.Sprintf("%s (%s)", n, install.Recipes[n].Description))
+	}
+	var have []string
+	for _, t := range lf.Sorted() {
+		have = append(have, t.Name+" "+t.Version)
+	}
+	sort.Strings(have)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	reply, err := model.Complete(ctx,
+		"You decide which command-line tools a Kubernetes task needs. Reply with JSON only.",
+		fmt.Sprintf(`Machine: %s/%s.
+Tools kube has recipes for: %s.
+Tools already installed: %s.
+Task: %s
+
+Which command-line tools must be available to do this task? Name each by its binary name (e.g. kubectl, helm,
+kubeadm, kind, kustomize, istioctl, cilium, argocd, velero). Only tools actually needed; at most 4. A tool needed
+only on another machine does not count.
+
+Reply with ONLY JSON: {"tools":[{"name":"...","why":"..."}]}`, runtime.GOOS, runtime.GOARCH, strings.Join(known, "; "), orNone(have), prompt))
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Tools []Need `json:"tools"`
+	}
+	if err := learn.Decode(reply, &out); err != nil {
+		return nil, err
+	}
+	var needs []Need
+	for _, n := range out.Tools {
+		n.Name = strings.ToLower(strings.TrimSpace(n.Name))
+		if toolNameRe.MatchString(n.Name) && n.Name != "kube" {
+			needs = append(needs, n)
+		}
+	}
+	if len(needs) > 4 {
+		needs = needs[:4]
+	}
+	return needs, nil
+}
+
+// ensureTool makes sure a tool is installed and learned:
+// installed with a bundle → nothing; installed without one → learn it;
+// on PATH but unknown to kube → adopt and learn; a recipe exists → install;
+// otherwise ask the model for an install source (vetted by install.InstallProposal).
+func ensureTool(model llm.Provider, n Need, opt Options) error {
+	lf, err := lock.Load()
+	if err != nil {
+		return err
+	}
+	if _, ok := lf.Tools[n.Name]; ok {
+		return install.EnsureBundle(n.Name, opt.WithDocs)
+	}
+	if _, err := exec.LookPath(n.Name); err == nil {
+		install.Adopt()
+		if lf, _ = lock.Load(); lf.Tools[n.Name].Name != "" {
+			return install.EnsureBundle(n.Name, opt.WithDocs)
+		}
+	}
+	if r, ok := install.Recipes[n.Name]; ok {
+		if !r.Supported(runtime.GOOS) {
+			return fmt.Errorf("%s runs only on %s", n.Name, strings.Join(r.OSes, "/"))
+		}
+		why := ""
+		if n.Why != "" {
+			why = " (" + n.Why + ")"
+		}
+		fmt.Printf("This task needs %s%s, which is not installed.\n", n.Name, why)
+		return install.Install(n.Name, opt.WithDocs)
+	}
+	if model == nil {
+		return fmt.Errorf("no recipe for %s and no model to find one", n.Name)
+	}
+	p, err := proposeSource(model, n)
+	if err != nil {
+		return err
+	}
+	return install.InstallProposal(p, opt.WithDocs)
+}
+
+func proposeSource(model llm.Provider, n Need) (install.Proposal, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	reply, err := model.Complete(ctx,
+		"You give official download locations for command-line tools. Reply with JSON only. Never invent a URL you are not confident is the project's own release asset.",
+		fmt.Sprintf(`Give the official release download of %s (a single static binary, or an archive containing it) for %s/%s,
+from the project's own releases, plus the URL of the checksum file published with it. Allowed hosts: %s.
+
+Reply with ONLY JSON:
+{"name":"%s","description":"one line","version":"vX.Y.Z","url":"https://...","checksumUrl":"https://...",
+ "archive":"" or "tar.gz" or "zip","member":"path/inside/archive or empty","fileName":"asset file name as it appears in the checksum file"}`,
+			n.Name, runtime.GOOS, runtime.GOARCH, strings.Join(install.TrustedHosts, ", "), n.Name))
+	if err != nil {
+		return install.Proposal{}, err
+	}
+	var p install.Proposal
+	if err := learn.Decode(reply, &p); err != nil {
+		return p, err
+	}
+	p.Name = n.Name
+	return p, nil
+}
+
+// namedTools finds tool names written in the prompt itself (used when there is no model).
+func namedTools(prompt string) []string {
+	var out []string
+	words := map[string]bool{}
+	for _, w := range regexp.MustCompile(`[a-z0-9-]+`).FindAllString(strings.ToLower(prompt), -1) {
+		words[w] = true
+	}
+	for _, n := range install.Names() {
+		if words[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func orNone(s []string) string {
+	if len(s) == 0 {
+		return "none"
+	}
+	return strings.Join(s, ", ")
+}

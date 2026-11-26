@@ -1,0 +1,276 @@
+// kube: a terminal that speaks Kubernetes in English.
+//
+//	kube                      start the kube shell (your normal shell, with kube on PATH)
+//	kube "<prompt>"           plan and run anything Kubernetes from English
+//	kube install <tool>[@v]   install a tool and its knowledge bundle, same version
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+
+	"golang.org/x/term"
+
+	"github.com/kube-ai/kube/internal/agent"
+	"github.com/kube-ai/kube/internal/bundle"
+	"github.com/kube-ai/kube/internal/config"
+	"github.com/kube-ai/kube/internal/install"
+	"github.com/kube-ai/kube/internal/llm"
+	"github.com/kube-ai/kube/internal/lock"
+	"github.com/kube-ai/kube/internal/osshell"
+	"github.com/kube-ai/kube/internal/paths"
+	"github.com/kube-ai/kube/internal/search"
+	"github.com/kube-ai/kube/internal/ui"
+)
+
+var version = "0.1.0-dev"
+
+const usage = `kube %s — Kubernetes in English
+
+Usage:
+  kube                              start the kube shell
+  kube "<prompt>"                   plan and run a task, e.g. kube "install kubeadm"
+  kube install <tool>[@version]     install a tool + its knowledge bundle (%s)
+  kube tools                        installed tools, versions and bundles (reports drift)
+  kube search <words>               search installed bundles (no model needed)
+  kube bundle build <tool>          rebuild a tool's bundle from its binary and docs
+  kube bundle list                  list bundles on disk
+  kube model show                   show the model setup
+  kube model set none|anthropic|openai [--model M] [--base-url URL] [--key-env VAR]
+  kube model key                    store an API key (input hidden)
+  kube init                         create ~/.kube-ai and adopt tools already on PATH
+  kube version
+
+Flags:
+  -y, --yes      do not ask before non-destructive steps
+  --dry-run      show the plan, run nothing
+  --no-docs      build bundles from --help only (offline)
+
+Data folder: %s
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "kube:", err)
+		os.Exit(1)
+	}
+}
+
+func run(argv []string) error {
+	opt := agent.Options{WithDocs: true}
+	var args []string
+	flags := map[string]string{}
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		switch {
+		case a == "-y" || a == "--yes":
+			ui.AssumeYes = true
+		case a == "--dry-run":
+			opt.DryRun = true
+		case a == "--no-docs":
+			opt.WithDocs = false
+		case a == "-h" || a == "--help":
+			args = append([]string{"help"}, args...)
+		case strings.HasPrefix(a, "--") && strings.Contains(a, "="):
+			k, v, _ := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+			flags[k] = v
+		case (a == "--model" || a == "--base-url" || a == "--key-env") && i+1 < len(argv):
+			flags[strings.TrimPrefix(a, "--")] = argv[i+1]
+			i++
+		default:
+			args = append(args, a)
+		}
+	}
+	if err := paths.Ensure(); err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return shell()
+	}
+
+	switch args[0] {
+	case "help":
+		fmt.Printf(usage, version, strings.Join(install.Names(), ", "), paths.Home())
+		return nil
+	case "version":
+		fmt.Printf("kube %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
+		return nil
+	case "shell":
+		return shell()
+	case "init":
+		found := install.Adopt()
+		ui.Info("kube is ready in %s. It has no Kubernetes knowledge yet: it learns each tool the first time a prompt needs it.", paths.Home())
+		if len(found) > 0 {
+			ui.Info("found on PATH (recorded, not learned yet): %s", strings.Join(found, ", "))
+		}
+		return nil
+	case "install":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: kube install <tool>[@version]  (tools: %s)", strings.Join(install.Names(), ", "))
+		}
+		for _, spec := range args[1:] {
+			if err := install.Install(spec, opt.WithDocs); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "tools":
+		return tools()
+	case "search":
+		return searchCmd(strings.Join(args[1:], " "))
+	case "bundle":
+		return bundleCmd(args[1:], opt.WithDocs)
+	case "model":
+		return modelCmd(args[1:], flags)
+	}
+	// Anything else is English: `kube install kubeadm` above is the subcommand,
+	// `kube "install kubeadm"` (one quoted argument) arrives here and still works.
+	return agent.Run(strings.Join(args, " "), opt)
+}
+
+func shell() error {
+	sh := osshell.Detect()
+	ui.Info("kube shell (%s). Every command works as usual; ask in English with: kube \"<what you want>\"", sh.Name)
+	ui.Info("Type exit to leave.\n")
+	return sh.Interactive()
+}
+
+func tools() error {
+	lf, err := lock.Load()
+	if err != nil {
+		return err
+	}
+	if len(lf.Tools) == 0 {
+		ui.Info("No tools yet. Try: kube install kubectl")
+		return nil
+	}
+	fmt.Printf("%-10s %-12s %-10s %-26s %s\n", "TOOL", "VERSION", "SOURCE", "BUNDLE", "PATH")
+	for _, t := range lf.Sorted() {
+		fmt.Printf("%-10s %-12s %-10s %-26s %s\n", t.Name, t.Version, t.Source, t.Bundle, t.Path)
+	}
+	for _, d := range install.Drift() {
+		ui.Warn("drift: %s", d)
+	}
+	return nil
+}
+
+func searchCmd(q string) error {
+	if q == "" {
+		return fmt.Errorf("usage: kube search <words>")
+	}
+	concepts, err := bundle.LoadAll(bundle.Installed())
+	if err != nil {
+		return err
+	}
+	hits := search.Rank(concepts, q, 10)
+	if len(hits) == 0 {
+		ui.Info("nothing found for %q", q)
+	}
+	for _, h := range hits {
+		ui.Info("%5.1f  %-9s %s\n       %s\n       %s", h.Score, h.Concept.Type, h.Concept.Title, h.Concept.Description, h.Concept.Path)
+	}
+	return nil
+}
+
+func bundleCmd(args []string, withDocs bool) error {
+	if len(args) == 0 || args[0] == "list" {
+		for _, b := range bundle.Installed() {
+			fmt.Println(b)
+		}
+		return nil
+	}
+	if args[0] != "build" || len(args) < 2 {
+		return fmt.Errorf("usage: kube bundle build <tool> | kube bundle list")
+	}
+	lf, err := lock.Load()
+	if err != nil {
+		return err
+	}
+	t, ok := lf.Tools[args[1]]
+	if !ok {
+		return fmt.Errorf("%s is not installed; run kube install %s", args[1], args[1])
+	}
+	r := install.Recipes[t.Name]
+	if v := install.Detect(r, t.Path); v != "" {
+		t.Version = v // the bundle always follows the binary actually on disk
+	}
+	var docs *bundle.DocSource
+	if withDocs && len(r.Docs.Pages) > 0 {
+		docs = &bundle.DocSource{RawBase: r.Docs.RawBase, Refs: r.Docs.Refs(t.Version), Pages: r.Docs.Pages}
+	}
+	name, err := bundle.Build(context.Background(), bundle.Spec{Tool: t.Name, Version: t.Version, Binary: t.Path, Description: r.Description, Docs: docs})
+	if err != nil {
+		return err
+	}
+	t.Bundle = name
+	lf.Tools[t.Name] = t
+	ui.Info("built %s", name)
+	return lf.Save()
+}
+
+func modelCmd(args []string, flags map[string]string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 || args[0] == "show" {
+		m := cfg.Model
+		ui.Info("provider: %s", m.Provider)
+		if m.Model != "" {
+			ui.Info("model:    %s", m.Model)
+		}
+		if m.BaseURL != "" {
+			ui.Info("base url: %s", m.BaseURL)
+		}
+		key := "not set"
+		if cfg.APIKey() != "" {
+			key = "set"
+		}
+		ui.Info("api key:  %s", key)
+		if p, err := llm.New(cfg); err == nil && p.Remote() {
+			ui.Info("note:     prompts, command output and cluster details are sent to this provider (credentials are redacted first)")
+		}
+		return nil
+	}
+	switch args[0] {
+	case "set":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: kube model set none|anthropic|openai [--model M] [--base-url URL] [--key-env VAR]")
+		}
+		p := args[1]
+		if p != config.ProviderNone && p != config.ProviderAnthropic && p != config.ProviderOpenAI {
+			return fmt.Errorf("unknown provider %q", p)
+		}
+		cfg.Model = config.Model{Provider: p, Model: flags["model"], BaseURL: flags["base-url"], KeyEnv: flags["key-env"]}
+		if p == config.ProviderAnthropic && cfg.Model.KeyEnv == "" {
+			cfg.Model.KeyEnv = "ANTHROPIC_API_KEY"
+		}
+		if p == config.ProviderOpenAI && cfg.Model.Model == "" {
+			return fmt.Errorf("--model is required for openai-compatible endpoints (e.g. qwen2.5-coder:7b on Ollama)")
+		}
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		ui.Info("model set to %s", p)
+		if p == config.ProviderAnthropic && cfg.APIKey() == "" {
+			ui.Info("now give it a key: export ANTHROPIC_API_KEY=..., or run `kube model key`")
+		}
+		return nil
+	case "key":
+		fmt.Print("API key (hidden): ")
+		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return err
+		}
+		if err := config.SaveAPIKey(string(b)); err != nil {
+			return err
+		}
+		ui.Info("stored in %s (readable only by you)", paths.Secrets())
+		return nil
+	}
+	return fmt.Errorf("unknown model command %q", args[0])
+}
