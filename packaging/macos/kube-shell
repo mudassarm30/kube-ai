@@ -1,0 +1,12 @@
+#!/bin/sh
+# Kube Shell.app launcher: opens a Terminal window running the bundled kube.
+# Set KUBE_TERMINAL=iTerm to use iTerm instead.
+KUBE="$(cd "$(dirname "$0")/../Resources" && pwd)/kube"
+if [ "${KUBE_TERMINAL:-}" = "iTerm" ] && [ -d "/Applications/iTerm.app" ]; then
+  exec osascript -e "tell application \"iTerm\" to create window with default profile command \"'$KUBE'\""
+fi
+exec osascript \
+  -e 'tell application "Terminal"' \
+  -e "do script \"clear; exec '$KUBE'\"" \
+  -e 'activate' \
+  -e 'end tell'

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs as root after the .pkg installs Kube Shell.app: put kube on the PATH of every terminal.
+mkdir -p /usr/local/bin
+ln -sf "/Applications/Kube Shell.app/Contents/Resources/kube" /usr/local/bin/kube
+exit 0

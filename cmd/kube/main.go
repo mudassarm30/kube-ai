@@ -18,6 +18,7 @@ import (
 	"github.com/kube-ai/kube/internal/bundle"
 	"github.com/kube-ai/kube/internal/config"
 	"github.com/kube-ai/kube/internal/install"
+	"github.com/kube-ai/kube/internal/kshell"
 	"github.com/kube-ai/kube/internal/llm"
 	"github.com/kube-ai/kube/internal/lock"
 	"github.com/kube-ai/kube/internal/osshell"
@@ -31,7 +32,8 @@ var version = "0.1.0-dev"
 const usage = `kube %s — Kubernetes in English
 
 Usage:
-  kube                              start the kube shell
+  kube                              start the Kube Shell (built in; same on every OS)
+  kube shell --system               start your system shell with kube on PATH instead
   kube "<prompt>"                   plan and run a task, e.g. kube "install kubeadm"
   kube install <tool>[@version]     install a tool + its knowledge bundle (%s)
   kube tools                        installed tools, versions and bundles (reports drift)
@@ -77,6 +79,14 @@ func run(argv []string) error {
 		case strings.HasPrefix(a, "--") && strings.Contains(a, "="):
 			k, v, _ := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 			flags[k] = v
+		case a == "--system":
+			args = append(args, a)
+		case a == "--cd" && i+1 < len(argv):
+			// used by "Open Kube Shell here" in file managers
+			if err := os.Chdir(argv[i+1]); err != nil {
+				return err
+			}
+			i++
 		case (a == "--model" || a == "--base-url" || a == "--key-env") && i+1 < len(argv):
 			flags[strings.TrimPrefix(a, "--")] = argv[i+1]
 			i++
@@ -99,6 +109,9 @@ func run(argv []string) error {
 		fmt.Printf("kube %s %s/%s\n", version, runtime.GOOS, runtime.GOARCH)
 		return nil
 	case "shell":
+		if len(args) > 1 && args[1] == "--system" {
+			return osshell.System().Interactive()
+		}
 		return shell()
 	case "init":
 		found := install.Adopt()
@@ -132,9 +145,11 @@ func run(argv []string) error {
 }
 
 func shell() error {
+	kshell.Version = version
 	sh := osshell.Detect()
-	ui.Info("kube shell (%s). Every command works as usual; ask in English with: kube \"<what you want>\"", sh.Name)
-	ui.Info("Type exit to leave.\n")
+	if sh.Name != "kube" {
+		ui.Info("kube shell (%s). Ask in English with: kube \"<what you want>\". Type exit to leave.\n", sh.Name)
+	}
 	return sh.Interactive()
 }
 

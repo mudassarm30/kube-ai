@@ -3,12 +3,14 @@ package osshell
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 
+	"github.com/kube-ai/kube/internal/kshell"
 	"github.com/kube-ai/kube/internal/paths"
 )
 
@@ -17,8 +19,17 @@ type Shell struct {
 	Path string
 }
 
-// Detect picks the shell: $SHELL on Unix; on Windows Git Bash if present, else PowerShell, else cmd.
+// Detect returns kube's own built-in shell, the same on every OS. Set
+// KUBE_SYSTEM_SHELL=1 to use the system shell instead (see System).
 func Detect() Shell {
+	if os.Getenv("KUBE_SYSTEM_SHELL") == "" {
+		return Shell{Name: "kube", Path: "(built-in)"}
+	}
+	return System()
+}
+
+// System picks the system shell: $SHELL on Unix; on Windows Git Bash if present, else PowerShell, else cmd.
+func System() Shell {
 	if runtime.GOOS != "windows" {
 		if s := os.Getenv("SHELL"); s != "" {
 			return Shell{Name: filepath.Base(s), Path: s}
@@ -50,6 +61,8 @@ func Detect() Shell {
 // Dialect names what kind of command lines this shell expects, for the model.
 func (s Shell) Dialect() string {
 	switch s.Name {
+	case "kube":
+		return "POSIX shell (kube built-in: sh syntax on every OS)"
 	case "pwsh", "powershell":
 		return "PowerShell"
 	case "cmd":
@@ -76,6 +89,15 @@ func env() []string {
 
 // Run executes one command line, streaming output, and returns its exit code and a tail of the output.
 func (s Shell) Run(line string) (int, string) {
+	if s.Name == "kube" {
+		var buf tail
+		code, err := kshell.RunScript(line, os.Stdin, io.MultiWriter(os.Stdout, &buf), io.MultiWriter(os.Stderr, &buf))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(&buf, err)
+		}
+		return code, buf.String()
+	}
 	cmd := exec.Command(s.Path, s.commandArgs(line)...)
 	cmd.Env = env()
 	var buf tail
@@ -97,6 +119,9 @@ func (s Shell) Run(line string) (int, string) {
 // "(kube)" prompt marker. Every normal command behaves exactly as in that shell;
 // `kube "<prompt>"` is just the kube binary, found on PATH.
 func (s Shell) Interactive() error {
+	if s.Name == "kube" {
+		return kshell.REPL()
+	}
 	self, _ := os.Executable()
 	e := env()
 	if self != "" {

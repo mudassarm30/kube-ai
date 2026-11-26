@@ -1,0 +1,69 @@
+# Builds every Kube Shell installer on a version tag (v0.1.0, ...) and attaches them to a GitHub release.
+# Windows and Linux installers and the macOS .app are built on Linux; the macOS .pkg is built
+# (and signed/notarized when the secrets exist) on a macOS runner.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: sudo apt-get update && sudo apt-get install -y nsis zip
+      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest && go install github.com/konoui/lipo@latest
+      - run: go test ./...
+      - name: Build installers
+        run: VERSION="${GITHUB_REF_NAME#v}" ./packaging/build-installers.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: |
+            dist/installers/*
+            dist/macos/**
+
+  macos-pkg:
+    needs: installers
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: installers, path: dist}
+      - name: Restore file modes (artifacts drop the executable bit)
+        run: |
+          chmod +x "dist/macos/Kube Shell.app/Contents/MacOS/kube-shell" "dist/macos/Kube Shell.app/Contents/Resources/kube"
+      - name: Build .pkg
+        env:
+          VERSION: ${{ github.ref_name }}
+          KUBE_APP_IDENTITY: ${{ secrets.KUBE_APP_IDENTITY }}
+          KUBE_INSTALLER_IDENTITY: ${{ secrets.KUBE_INSTALLER_IDENTITY }}
+          KUBE_NOTARY_PROFILE: ${{ secrets.KUBE_NOTARY_PROFILE }}
+        run: VERSION="${VERSION#v}" ./packaging/macos/build-pkg.sh
+      - uses: actions/upload-artifact@v4
+        with: {name: macos-pkg, path: dist/installers/*.pkg}
+
+  release:
+    needs: [installers, macos-pkg]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: out, merge-multiple: true}
+      - run: cd out && find . -maxdepth 2 -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.pkg' \) -exec mv {} . \; && sha256sum *.exe *.deb *.rpm *.tar.gz *.zip *.pkg > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.exe
+            out/*.deb
+            out/*.rpm
+            out/*.tar.gz
+            out/*.zip
+            out/*.pkg
+            out/SHA256SUMS

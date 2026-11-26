@@ -1,0 +1,29 @@
+# Builds .deb, .rpm, .apk and Arch packages: nfpm package -f packaging/linux/nfpm.yaml -p deb -t dist/installers
+# build-installers.sh substitutes ${KUBE_VERSION} and ${KUBE_ARCH} (amd64|arm64) before calling nfpm.
+name: kube-shell
+arch: ${KUBE_ARCH}
+platform: linux
+version: ${KUBE_VERSION}
+section: admin
+priority: optional
+maintainer: kube contributors <kube@localhost>
+description: |
+  Kube Shell: a terminal that speaks Kubernetes in English.
+  Starts with no Kubernetes knowledge and learns each tool (kubectl, kubeadm,
+  helm, ...) at its installed version the first time a prompt needs it.
+homepage: https://example.invalid/kube-shell
+license: Apache-2.0
+contents:
+  - src: dist/kube-linux-${KUBE_ARCH}
+    dst: /usr/bin/kube
+    file_info: {mode: 0755}
+  - src: packaging/linux/kube-shell.desktop
+    dst: /usr/share/applications/kube-shell.desktop
+  - src: packaging/assets/kube-shell-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/kube-shell.png
+  - src: packaging/assets/kube-shell.png
+    dst: /usr/share/icons/hicolor/1024x1024/apps/kube-shell.png
+  - src: README.md
+    dst: /usr/share/doc/kube-shell/README.md
+scripts:
+  postinstall: packaging/linux/postinstall.sh

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kube Shell
+GenericName=Kubernetes Terminal
+Comment=A terminal that speaks Kubernetes in English
+Exec=kube
+Icon=kube-shell
+Terminal=true
+Categories=System;TerminalEmulator;Development;
+Keywords=kubernetes;kubectl;k8s;shell;terminal;
