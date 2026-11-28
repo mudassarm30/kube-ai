@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/mudassarm30/kube-ai/internal/kshell"
 	"github.com/mudassarm30/kube-ai/internal/paths"
@@ -104,6 +105,32 @@ func (s Shell) Run(line string) (int, string) {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = io.MultiWriter(os.Stdout, &buf)
 	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		code = 1
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+	}
+	return code, buf.String()
+}
+
+// Capture runs one command line without showing its output, and returns its exit
+// code and output (the last 8 KB). Standard input is empty, so nothing can block on it.
+func (s Shell) Capture(line string) (int, string) {
+	var buf tail
+	if s.Name == "kube" {
+		code, err := kshell.RunScript(line, strings.NewReader(""), &buf, &buf)
+		if err != nil {
+			fmt.Fprintln(&buf, err)
+		}
+		return code, buf.String()
+	}
+	cmd := exec.Command(s.Path, s.commandArgs(line)...)
+	cmd.Env = env()
+	cmd.Stdin = strings.NewReader("")
+	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
 	code := 0
 	if err != nil {

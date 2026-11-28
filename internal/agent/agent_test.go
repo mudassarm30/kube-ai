@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestClassifyNeverLowersRisk(t *testing.T) {
 	cases := []struct{ cmd, claimed, want string }{
@@ -47,4 +50,39 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestGroundedRejectsInventedValues(t *testing.T) {
+	out := "Client Version: v1.37.3\nThe connection to the server 127.0.0.1:6443 was refused"
+	if !grounded("You have kubectl v1.37.3; the server at 127.0.0.1:6443 is not answering.", out) {
+		t.Error("a correct answer was rejected")
+	}
+	if grounded("You have kubectl 1.18.0.", out) {
+		t.Error("an invented version was accepted")
+	}
+}
+
+func TestDenoiseCollapsesRepeatedLogLines(t *testing.T) {
+	line := `E1128 21:05:45.517288   23120 memcache.go:381] "Couldn't get current server API group list"`
+	got := denoise(line + "\n" + strings.Replace(line, "517288", "521399", 1) + "\nUnable to connect")
+	if strings.Count(got, "Couldn't get") != 1 || !strings.Contains(got, "Unable to connect") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestInteractiveDetection(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"kubectl top pods -A":             false,
+		"kubectl get pods -A":             false,
+		"kubectl logs web -f":             true,
+		"kubectl exec -it web -- sh":      true,
+		"top":                             true,
+		"kubectl get pods -w":             true,
+		"kubectl apply -f deploy.yaml":    false,
+		"kubectl port-forward svc/web 80": true,
+	} {
+		if got := interactiveRe.MatchString(cmd); got != want {
+			t.Errorf("interactive(%q) = %v, want %v", cmd, got, want)
+		}
+	}
 }

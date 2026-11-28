@@ -63,7 +63,19 @@ glyph with what it is doing and for how long:
 ```
 
 When each piece of work finishes, that line turns into a single result (`✓ kubectl v1.37.3 ready · learned 157
-concepts`). Then comes the plan, and one question before anything runs.
+concepts`).
+
+- **Questions** ("is there a cluster?", "which version of kubectl do I have?") run their read-only commands behind
+  the status line and end with the answer:
+  `● The version of kubectl you have is v1.37.3.`
+  When you asked to see something ("show me all pods", "list my contexts"), the output itself is shown above the
+  answer.
+- **Changes** are shown as a plan first and need your yes. They then run behind the status line
+  (`✻ Running 1/2… kubectl create deployment …`) and end the same way, with what happened.
+- **Interactive commands** (`exec -it`, `logs -f`, `--watch`, `edit`, `port-forward`) run attached to your terminal.
+
+A guard checks the brain's answer against the output: if it names a version, address or port that the output
+does not contain, kube shows the real output instead.
 
 `-v` shows everything for one command: download URLs and checksums, the docs fetched, file paths, which concepts
 the brain was given, and how long each stage took. `kube verbose on` keeps it that way; `kube verbose off` (the
