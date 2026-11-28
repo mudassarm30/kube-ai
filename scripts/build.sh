@@ -8,7 +8,9 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   os="${target%/*}"; arch="${target#*/}"
   ext=""; [ "$os" = windows ] && ext=".exe"
   out="dist/kube-${os}-${arch}${ext}"
-  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "$out" ./cmd/kube
+  # Windows builds keep their symbol table: stripped, unsigned Go binaries trip antivirus heuristics more often.
+  strip="-s -w"; [ "$os" = windows ] && strip=""
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$strip -X main.version=${VERSION}" -o "$out" ./cmd/kube
   echo "built $out"
 done
 ( cd dist && sha256sum kube-* > SHA256SUMS )
