@@ -30,7 +30,7 @@ One static binary for Linux, macOS and Windows (amd64 and arm64), with no runtim
 
 ## How it works
 
-**It starts with no knowledge.** A fresh install knows no Kubernetes tool. Each prompt goes through these steps:
+**It starts with no tools and no bundles.** A fresh install knows no Kubernetes tool. Each prompt goes through these steps:
 
 1. **Which tools does this need?** The model names the tools (kubectl, helm, kubeadm, kustomize, and so on).
 2. **Install what is missing.**
@@ -52,21 +52,50 @@ One static binary for Linux, macOS and Windows (amd64 and arm64), with no runtim
 `tools.lock` pins each tool's binary version and bundle version together. If a binary changes outside kube, kube
 reports the drift.
 
-## Models
+## The brain
 
-The binary does not include a model. Add one when you want it:
+kube thinks with a small language model that runs on your own computer, offline. The installers stay small:
+the first time Kube Shell opens, it offers to download the brain once (about 1.1 GB, resumable and
+checksum-verified). It contains:
+
+- the runtime: llama.cpp's `llama-server`, pinned to release `b12835`, for each OS and CPU;
+- **small** (the default): Qwen2.5-Coder 1.5B Instruct, Q4_K_M, 1.0 GB;
+- **medium**: Qwen2.5-Coder 3B Instruct, 2.0 GB, which writes better plans;
+- **embed**: bge-small-en v1.5, 37 MB, for semantic search over bundles.
 
 ```
-kube model set anthropic                       # your own key: ANTHROPIC_API_KEY, or `kube model key`
-kube model set openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b   # local: Ollama, llama.cpp, vLLM
-kube model set none
+kube model                 # which brain answers
+kube model pull [medium]   # download (or upgrade) the brain
+kube model use anthropic   # use a hosted model instead (your key: kube model key)
+kube model use openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
+kube model use auto        # back to the built-in brain
+kube model stop            # stop the brain's background server
 ```
 
-Without a model, kube still installs named tools (`kube install kubeadm`, `kube "install helm"`), builds their raw
-bundles, and answers prompts with keyword (BM25) search over them (`kube search join worker`).
+kube starts the brain on `127.0.0.1` when a prompt needs it and leaves it running, so the next prompt is fast.
 
-With a remote provider, prompts and command output leave the machine. Tokens, passwords and kubeconfig key material
-are redacted first.
+**Why a small model is enough.** It never has to remember Kubernetes:
+- **Routing:** keyword rules pick the tools for most prompts without a model call.
+- **Retrieval:** the OKF index hands the model only the few concepts that matter.
+- **Schemas:** every reply is held to a JSON schema (grammar-constrained decoding locally, structured outputs on
+  Anthropic), so it can only return a valid plan.
+
+A hosted model gets a larger budget: more concepts, every tool's overview, a summary after each run, and skills
+written while a tool installs.
+
+## The OKF index
+
+Each bundle gets an `okf.index` when it's built:
+- concept metadata;
+- a BM25 inverted index;
+- one int8-quantized vector per concept, from the embed model.
+
+Search mixes keyword and semantic scores and expands plain English into Kubernetes terms ("expose" → service,
+ingress; "keeps crashing" → logs, describe, CrashLoopBackOff), so it finds the right page even without a model.
+A search takes milliseconds: `kube search my pod keeps crashing`.
+
+On the built-in brain, task skills are written on request (`kube bundle learn <tool>`) because that takes minutes
+on a laptop CPU. With a hosted model they're written while the tool installs.
 
 ## Build
 

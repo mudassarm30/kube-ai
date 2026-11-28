@@ -23,6 +23,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/kube-ai/kube/internal/paths"
+	"github.com/kube-ai/kube/internal/ui"
 )
 
 // Version is shown in the banner; main sets it.
@@ -126,18 +127,19 @@ func REPL() error {
 	banner()
 	hist := loadHistory()
 	var buf strings.Builder
+	lastOK := true
 	for {
-		prompt := promptFor(r.Dir)
+		p := prompt(r.Dir, lastOK)
 		if buf.Len() > 0 {
-			prompt = "> "
+			p = ui.Dim(sym("…", ">") + " ")
 		}
-		line, err := readLine(prompt, hist, r.Dir)
+		line, err := readLine(p, hist, r.Dir)
 		if errors.Is(err, io.EOF) {
 			// Ctrl+C and Ctrl+D both arrive as EOF from the line editor: drop the line, keep the shell.
 			if buf.Len() > 0 {
 				buf.Reset()
 			} else {
-				fmt.Println("(type exit to leave)")
+				fmt.Println(ui.Dim("(type exit to leave)"))
 			}
 			continue
 		}
@@ -160,7 +162,9 @@ func REPL() error {
 			continue
 		}
 		hist.Add(src)
-		_ = r.Run(context.Background(), prog)
+		err = r.Run(context.Background(), prog)
+		var es interp.ExitStatus
+		lastOK = err == nil || (errors.As(err, &es) && es == 0)
 		if r.Exited() {
 			return nil
 		}
@@ -192,20 +196,6 @@ func readLine(prompt string, hist *history, dir string) (string, error) {
 	}
 	_ = t.SetSize(w, h)
 	return t.ReadLine()
-}
-
-func promptFor(dir string) string {
-	home, _ := os.UserHomeDir()
-	if home != "" && strings.HasPrefix(dir, home) {
-		dir = "~" + strings.TrimPrefix(dir, home)
-	}
-	return "\x1b[36m(kube)\x1b[0m \x1b[1m" + filepath.ToSlash(dir) + "\x1b[0m $ "
-}
-
-func banner() {
-	fmt.Printf("\x1b[1mKube Shell %s\x1b[0m (%s/%s)\n", Version, runtime.GOOS, runtime.GOARCH)
-	fmt.Println(`Ask in English:  kube "create a 3 node cluster"   ·   kube help   ·   exit to leave`)
-	fmt.Println()
 }
 
 // complete does file-name completion on the last word (and command names for the first word).

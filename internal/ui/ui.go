@@ -24,14 +24,16 @@ func Confirm(q string) bool {
 	if AssumeYes {
 		return true
 	}
-	a := strings.ToLower(Ask(q + " [y/N] "))
+	a := strings.ToLower(Ask(Bold(q) + Dim(" [y/N] ")))
 	return a == "y" || a == "yes"
 }
 
 // ConfirmDestructive requires the literal word "yes".
 func ConfirmDestructive(q string) bool {
-	return Ask(q+" Type \"yes\" to continue: ") == "yes"
+	return Ask(Bold(Red(q))+" Type "+Bold("yes")+" to continue: ") == "yes"
 }
 
 func Info(format string, a ...any) { fmt.Printf(format+"\n", a...) }
-func Warn(format string, a ...any) { fmt.Fprintf(os.Stderr, "! "+format+"\n", a...) }
+func Warn(format string, a ...any) {
+	fmt.Fprintln(os.Stderr, Amber("! ")+fmt.Sprintf(format, a...))
+}

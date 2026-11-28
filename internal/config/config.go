@@ -11,7 +11,9 @@ import (
 )
 
 const (
+	ProviderAuto      = "" // default: the built-in brain when it is installed
 	ProviderNone      = "none"
+	ProviderLocal     = "local" // the built-in model: llama.cpp server + a small GGUF, pulled with `kube model pull`
 	ProviderAnthropic = "anthropic"
 	ProviderOpenAI    = "openai" // any OpenAI-compatible endpoint: Ollama, llama.cpp server, vLLM, OpenAI
 )
@@ -29,7 +31,7 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
-	c := &Config{Model: Model{Provider: ProviderNone}}
+	c := &Config{Model: Model{Provider: ProviderAuto}}
 	b, err := os.ReadFile(paths.ConfigFile())
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
@@ -39,9 +41,6 @@ func Load() (*Config, error) {
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, err
-	}
-	if c.Model.Provider == "" {
-		c.Model.Provider = ProviderNone
 	}
 	return c, nil
 }

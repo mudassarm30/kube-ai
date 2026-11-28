@@ -7,10 +7,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
@@ -19,11 +21,13 @@ import (
 	"github.com/kube-ai/kube/internal/config"
 	"github.com/kube-ai/kube/internal/install"
 	"github.com/kube-ai/kube/internal/kshell"
+	"github.com/kube-ai/kube/internal/learn"
 	"github.com/kube-ai/kube/internal/llm"
+	"github.com/kube-ai/kube/internal/localmodel"
 	"github.com/kube-ai/kube/internal/lock"
+	"github.com/kube-ai/kube/internal/okfindex"
 	"github.com/kube-ai/kube/internal/osshell"
 	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/search"
 	"github.com/kube-ai/kube/internal/ui"
 )
 
@@ -39,10 +43,14 @@ Usage:
   kube tools                        installed tools, versions and bundles (reports drift)
   kube search <words>               search installed bundles (no model needed)
   kube bundle build <tool>          rebuild a tool's bundle from its binary and docs
+  kube bundle learn <tool>          have the brain write task skills into a tool's bundle
   kube bundle list                  list bundles on disk
-  kube model show                   show the model setup
-  kube model set none|anthropic|openai [--model M] [--base-url URL] [--key-env VAR]
-  kube model key                    store an API key (input hidden)
+  kube model                        which brain answers prompts (built-in or a provider)
+  kube model list                   the built-in brain's model tiers and what is installed
+  kube model pull [small|medium]    download a brain tier (installers already include one)
+  kube model use local|anthropic|openai|none [--model M] [--base-url URL] [--key-env VAR]
+  kube model key                    store an API key for a provider (input hidden)
+  kube model stop                   stop the built-in brain's background server
   kube init                         create ~/.kube-ai and adopt tools already on PATH
   kube version
 
@@ -50,6 +58,7 @@ Flags:
   -y, --yes      do not ask before non-destructive steps
   --dry-run      show the plan, run nothing
   --no-docs      build bundles from --help only (offline)
+  -v, --verbose  show how long each stage takes
 
 Data folder: %s
 `
@@ -70,6 +79,8 @@ func run(argv []string) error {
 		switch {
 		case a == "-y" || a == "--yes":
 			ui.AssumeYes = true
+		case a == "-v" || a == "--verbose":
+			opt.Verbose = true
 		case a == "--dry-run":
 			opt.DryRun = true
 		case a == "--no-docs":
@@ -176,17 +187,20 @@ func searchCmd(q string) error {
 	if q == "" {
 		return fmt.Errorf("usage: kube search <words>")
 	}
-	concepts, err := bundle.LoadAll(bundle.Installed())
+	lf, err := lock.Load()
 	if err != nil {
 		return err
 	}
-	hits := search.Rank(concepts, q, 10)
+	start := time.Now()
+	indexes := agent.Indexes(lf)
+	hits := okfindex.Search(indexes, q, okfindex.Options{K: 10, QueryVec: agent.QueryVector(indexes, q)})
 	if len(hits) == 0 {
 		ui.Info("nothing found for %q", q)
 	}
 	for _, h := range hits {
-		ui.Info("%5.1f  %-9s %s\n       %s\n       %s", h.Score, h.Concept.Type, h.Concept.Title, h.Concept.Description, h.Concept.Path)
+		ui.Info("%4.2f  %-9s %s\n      %s\n      %s", h.Score, h.Doc.Type, h.Doc.Title, h.Doc.Description, h.FilePath())
 	}
+	ui.Info("(%d bundles searched in %s)", len(indexes), time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
@@ -197,8 +211,30 @@ func bundleCmd(args []string, withDocs bool) error {
 		}
 		return nil
 	}
+	if args[0] == "learn" && len(args) > 1 {
+		lf, err := lock.Load()
+		if err != nil {
+			return err
+		}
+		t, ok := lf.Tools[args[1]]
+		if !ok || t.Bundle == "" {
+			return fmt.Errorf("%s has no bundle yet; run kube install %s", args[1], args[1])
+		}
+		if learn.Model() == nil {
+			return fmt.Errorf("no brain available to write skills (kube model pull, or kube model use anthropic)")
+		}
+		n, err := learn.Distill(t.Bundle)
+		if err != nil {
+			return err
+		}
+		if _, err := install.IndexBundle(t.Bundle); err != nil {
+			return err
+		}
+		ui.Info("added %d skills to %s", n, t.Bundle)
+		return nil
+	}
 	if args[0] != "build" || len(args) < 2 {
-		return fmt.Errorf("usage: kube bundle build <tool> | kube bundle list")
+		return fmt.Errorf("usage: kube bundle build <tool> | kube bundle learn <tool> | kube bundle list")
 	}
 	lf, err := lock.Load()
 	if err != nil {
@@ -220,6 +256,9 @@ func bundleCmd(args []string, withDocs bool) error {
 	if err != nil {
 		return err
 	}
+	if _, err := install.IndexBundle(name); err != nil {
+		ui.Warn("index: %v", err)
+	}
 	t.Bundle = name
 	lf.Tools[t.Name] = t
 	ui.Info("built %s", name)
@@ -233,7 +272,16 @@ func modelCmd(args []string, flags map[string]string) error {
 	}
 	if len(args) == 0 || args[0] == "show" {
 		m := cfg.Model
-		ui.Info("provider: %s", m.Provider)
+		p, perr := llm.New(cfg)
+		switch {
+		case perr == nil:
+			ui.Info("brain:    %s", p.Name())
+		case errors.Is(perr, llm.ErrNoModel):
+			ui.Info("brain:    none (run `kube model pull`, or `kube model use anthropic`)")
+		default:
+			ui.Info("brain:    unavailable: %v", perr)
+		}
+		ui.Info("provider: %s", map[bool]string{true: "auto (built-in brain)", false: m.Provider}[m.Provider == ""])
 		if m.Model != "" {
 			ui.Info("model:    %s", m.Model)
 		}
@@ -245,18 +293,58 @@ func modelCmd(args []string, flags map[string]string) error {
 			key = "set"
 		}
 		ui.Info("api key:  %s", key)
-		if p, err := llm.New(cfg); err == nil && p.Remote() {
+		if perr == nil && p.Remote() {
 			ui.Info("note:     prompts, command output and cluster details are sent to this provider (credentials are redacted first)")
 		}
 		return nil
 	}
 	switch args[0] {
-	case "set":
+	case "list":
+		for _, m := range localmodel.Models {
+			state := "not installed"
+			if localmodel.Installed(m) {
+				state = "installed: " + localmodel.ModelPath(m)
+			}
+			ui.Info("%-7s %-46s %8s  %s\n        %s", m.Tier, m.File, fmt.Sprintf("%.1f GB", float64(m.Size)/(1<<30)), m.Note, state)
+		}
+		if localmodel.ServerBinary() == "" {
+			ui.Info("runtime: not installed")
+		} else {
+			ui.Info("runtime: %s", localmodel.ServerBinary())
+		}
+		for _, s := range localmodel.Status() {
+			ui.Info("running: %s (%s) on port %d, pid %d", s.Kind, s.Tier, s.Port, s.PID)
+		}
+		return nil
+	case "pull":
+		tier := "small"
+		if len(args) > 1 {
+			tier = args[1]
+		}
+		if err := localmodel.Pull(tier, os.Stdout); err != nil {
+			return err
+		}
+		if tier != "embed" {
+			if err := localmodel.Pull("embed", os.Stdout); err != nil {
+				ui.Warn("embedding model: %v (search still works without it)", err)
+			}
+		}
+		ui.Info("✓ the built-in brain is ready (%s). Prompts use it unless you choose a provider with `kube model use`.", tier)
+		return nil
+	case "stop":
+		localmodel.Stop("chat")
+		localmodel.Stop("embed")
+		ui.Info("stopped")
+		return nil
+	case "set", "use":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: kube model set none|anthropic|openai [--model M] [--base-url URL] [--key-env VAR]")
+			return fmt.Errorf("usage: kube model use local|anthropic|openai|none [--model M] [--base-url URL] [--key-env VAR]")
 		}
 		p := args[1]
-		if p != config.ProviderNone && p != config.ProviderAnthropic && p != config.ProviderOpenAI {
+		if p == "auto" || p == "builtin" || p == "brain" {
+			p = config.ProviderAuto
+		}
+		if p != config.ProviderAuto && p != config.ProviderLocal && p != config.ProviderNone && p != config.ProviderAnthropic && p != config.ProviderOpenAI {
 			return fmt.Errorf("unknown provider %q", p)
 		}
 		cfg.Model = config.Model{Provider: p, Model: flags["model"], BaseURL: flags["base-url"], KeyEnv: flags["key-env"]}
@@ -269,7 +357,12 @@ func modelCmd(args []string, flags map[string]string) error {
 		if err := cfg.Save(); err != nil {
 			return err
 		}
-		ui.Info("model set to %s", p)
+		if p == config.ProviderLocal || p == config.ProviderAuto {
+			if _, ok := localmodel.HasBrain(); !ok {
+				ui.Info("the built-in brain is not installed yet: run `kube model pull`")
+			}
+		}
+		ui.Info("model set to %s", map[bool]string{true: "auto (built-in brain)", false: p}[p == ""])
 		if p == config.ProviderAnthropic && cfg.APIKey() == "" {
 			ui.Info("now give it a key: export ANTHROPIC_API_KEY=..., or run `kube model key`")
 		}
