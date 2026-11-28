@@ -15,7 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // platform is the runtime folder name: a brain may carry several (the macOS app ships both CPUs).
@@ -91,7 +92,7 @@ func HasBrain() (string, bool) {
 }
 
 // Pull downloads the runtime (once) and the model of a tier, verifying both.
-func Pull(tier string, progress io.Writer) error {
+func Pull(tier string) error {
 	m, ok := Find(tier)
 	if !ok {
 		return fmt.Errorf("unknown model tier %q", tier)
@@ -105,34 +106,52 @@ func Pull(tier string, progress io.Writer) error {
 		if !ok {
 			return fmt.Errorf("no llama.cpp runtime for %s/%s", runtime.GOOS, runtime.GOARCH)
 		}
-		fmt.Fprintf(progress, "→ downloading the brain's runtime (llama.cpp %s, %s)\n", RuntimeTag, a.File)
+		task := ui.Start("Downloading the brain's runtime")
+		ui.Detail("llama.cpp %s: %s", RuntimeTag, runtimeURL(a))
 		tmp := filepath.Join(paths.Models(), a.File+".part")
-		if err := download(runtimeURL(a), tmp, a.SHA256, 0, progress); err != nil {
+		if err := download(runtimeURL(a), tmp, a.SHA256, 0, task); err != nil {
+			task.Fail(err)
 			return err
 		}
+		task.Status("unpacking")
 		if err := extract(tmp, runtimeDir()); err != nil {
+			task.Fail(err)
 			return err
 		}
+		task.Done("Brain runtime ready %s", ui.Dim("· llama.cpp "+RuntimeTag))
 		os.Remove(tmp)
 		if ServerBinary() == "" {
 			return fmt.Errorf("llama-server not found in %s", a.File)
 		}
 	}
 	if Installed(m) {
-		fmt.Fprintf(progress, "✓ %s model already present (%s)\n", m.Tier, m.File)
+		ui.Detail("%s model already present: %s", m.Tier, ModelPath(m))
 		return nil
 	}
-	fmt.Fprintf(progress, "→ downloading the %s model %s (%s)\n", m.Tier, m.File, human(m.Size))
+	label := "Downloading the brain"
+	if m.Tier == "embed" {
+		label = "Downloading the search model"
+	} else if m.Tier != "small" {
+		label = "Downloading the " + m.Tier + " brain"
+	}
+	task := ui.Start(label)
+	ui.Detail("%s from %s", m.File, m.URL())
 	dst := filepath.Join(paths.Models(), m.File)
 	part := dst + ".part"
-	if err := download(m.URL(), part, m.SHA256, m.Size, progress); err != nil {
+	if err := download(m.URL(), part, m.SHA256, m.Size, task); err != nil {
+		task.Fail(err)
 		return err
 	}
-	return os.Rename(part, dst)
+	if err := os.Rename(part, dst); err != nil {
+		task.Fail(err)
+		return err
+	}
+	task.Done("%s ready %s", strings.TrimPrefix(label, "Downloading the "), ui.Dim("· "+m.File+", "+human(m.Size)))
+	return nil
 }
 
 // download fetches url into dst, resuming a partial file, and checks the sha256.
-func download(url, dst, wantSHA string, size int64, progress io.Writer) error {
+func download(url, dst, wantSHA string, size int64, task *ui.Task) error {
 	var have int64
 	if st, err := os.Stat(dst); err == nil {
 		have = st.Size()
@@ -167,13 +186,13 @@ func download(url, dst, wantSHA string, size int64, progress io.Writer) error {
 		if total == 0 && resp.ContentLength > 0 {
 			total = have + resp.ContentLength
 		}
-		_, err = io.Copy(f, &meter{r: resp.Body, n: have, total: total, w: progress})
+		_, err = io.Copy(f, &meter{r: resp.Body, n: have, total: total, task: task})
 		f.Close()
-		fmt.Fprintln(progress)
 		if err != nil {
 			return fmt.Errorf("download interrupted (run the same command again to resume): %w", err)
 		}
 	}
+	task.Status("verifying")
 	got, err := fileSHA(dst)
 	if err != nil {
 		return err
@@ -182,7 +201,7 @@ func download(url, dst, wantSHA string, size int64, progress io.Writer) error {
 		os.Remove(dst)
 		return fmt.Errorf("checksum mismatch for %s: got %s, want %s", filepath.Base(dst), got, wantSHA)
 	}
-	fmt.Fprintf(progress, "  sha256 verified %s…\n", got[:16])
+	ui.Detail("sha256 %s verified", got)
 	return nil
 }
 
@@ -202,7 +221,7 @@ func fileSHA(p string) (string, error) {
 type meter struct {
 	r        io.Reader
 	n, total int64
-	w        io.Writer
+	task     *ui.Task
 	last     time.Time
 }
 
@@ -212,9 +231,9 @@ func (m *meter) Read(p []byte) (int, error) {
 	if time.Since(m.last) > 500*time.Millisecond || err == io.EOF {
 		m.last = time.Now()
 		if m.total > 0 {
-			fmt.Fprintf(m.w, "\r  %s / %s (%d%%)   ", human(m.n), human(m.total), m.n*100/m.total)
+			m.task.Status("%d%% of %s", m.n*100/m.total, human(m.total))
 		} else {
-			fmt.Fprintf(m.w, "\r  %s   ", human(m.n))
+			m.task.Status("%s", human(m.n))
 		}
 	}
 	return k, err

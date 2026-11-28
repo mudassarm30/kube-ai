@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/paths"
 )
 
 const (
@@ -28,6 +28,8 @@ type Model struct {
 
 type Config struct {
 	Model Model `json:"model"`
+	// Verbose shows every detail (URLs, checksums, paths, timings) instead of one status line.
+	Verbose bool `json:"verbose,omitempty"`
 }
 
 func Load() (*Config, error) {

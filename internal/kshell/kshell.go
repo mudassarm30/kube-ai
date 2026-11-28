@@ -22,8 +22,8 @@ import (
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // Version is shown in the banner; main sets it.

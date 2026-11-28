@@ -1,4 +1,4 @@
-module github.com/kube-ai/kube
+module github.com/mudassarm30/kube-ai
 
 go 1.26.0
 

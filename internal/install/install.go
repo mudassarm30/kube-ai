@@ -16,15 +16,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/audit"
-	"github.com/kube-ai/kube/internal/bundle"
-	"github.com/kube-ai/kube/internal/fetch"
-	"github.com/kube-ai/kube/internal/learn"
-	"github.com/kube-ai/kube/internal/localmodel"
-	"github.com/kube-ai/kube/internal/lock"
-	"github.com/kube-ai/kube/internal/okfindex"
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/audit"
+	"github.com/mudassarm30/kube-ai/internal/bundle"
+	"github.com/mudassarm30/kube-ai/internal/fetch"
+	"github.com/mudassarm30/kube-ai/internal/learn"
+	"github.com/mudassarm30/kube-ai/internal/localmodel"
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/okfindex"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // ParseSpec splits "kubeadm@v1.34.2" into name and version.
@@ -41,8 +41,11 @@ type step struct {
 	version string
 }
 
-// Install installs a tool (and what it requires) plus the matching knowledge bundle.
-func Install(spec string, withDocs bool) error {
+// Install installs a tool (and what it requires, at the same version) and learns it.
+func Install(spec string, withDocs bool) error { return InstallFor(spec, "", withDocs) }
+
+// InstallFor is Install with the reason shown in the question, e.g. "This needs helm".
+func InstallFor(spec, reason string, withDocs bool) error {
 	name, version := ParseSpec(spec)
 	r, ok := Recipes[name]
 	if !ok {
@@ -65,7 +68,10 @@ func Install(spec string, withDocs bool) error {
 		}
 	}
 	if version == "" {
-		if version, err = r.Latest(); err != nil {
+		t := ui.Start("Checking the latest " + name)
+		version, err = r.Latest()
+		t.Done("")
+		if err != nil {
 			return fmt.Errorf("resolve latest %s version: %w", name, err)
 		}
 	}
@@ -81,20 +87,24 @@ func Install(spec string, withDocs bool) error {
 		}
 	}
 
-	ui.Info("%s", ui.Dim("Plan"))
+	var what []string
 	for _, s := range plan {
+		what = append(what, s.recipe.Name+" "+s.version)
 		a := s.recipe.Artifact(s.version, runtime.GOOS, runtime.GOARCH)
-		ui.Info("  %s %s %s  %s", ui.Amber("[install]"), ui.Bold(s.recipe.Name+" "+s.version), ui.Dim("("+runtime.GOOS+"/"+runtime.GOARCH+")"), ui.Dim(a.URL))
+		ui.Detail("%s from %s", s.recipe.Name, a.URL)
 	}
-	ui.Info("  build knowledge bundles for the same versions (--help tree%s)", map[bool]string{true: " + docs at the matching git ref"}[withDocs])
-	ui.Info("  into %s", paths.Bin())
+	ui.Detail("into %s; bundles from --help%s", paths.Bin(), map[bool]string{true: " and the docs at the matching git ref"}[withDocs])
+	q := "Install " + joinAnd(what) + "?"
+	if reason != "" {
+		q = reason + ". " + q
+	}
 	if len(r.NodeNotes) > 0 {
-		ui.Info("\nThis node also needs (not changed by this step; ask kube to set them up):")
+		ui.Info("%s", ui.Dim("  This node also needs a container runtime, swap off and kernel networking set up; ask kube to do it."))
 		for _, n := range r.NodeNotes {
-			ui.Info("  - %s", n)
+			ui.Detail("needs: %s", n)
 		}
 	}
-	if !ui.Confirm("\nProceed?") {
+	if !ui.ConfirmYes(q) {
 		return errors.New("cancelled")
 	}
 	for _, s := range plan {
@@ -103,6 +113,16 @@ func Install(spec string, withDocs bool) error {
 		}
 	}
 	return nil
+}
+
+func joinAnd(xs []string) string {
+	switch len(xs) {
+	case 0:
+		return ""
+	case 1:
+		return xs[0]
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
 func installOne(lf *lock.File, r *Recipe, version string, withDocs bool) error {
@@ -116,20 +136,24 @@ func installOne(lf *lock.File, r *Recipe, version string, withDocs bool) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	ui.Step("downloading %s %s", r.Name, version)
+	task := ui.Start("Installing " + r.Name + " " + version)
+	fail := func(err error) error { task.Fail(err); return err }
+	task.Status("downloading")
+	ui.Detail("GET %s", a.URL)
 	dl := filepath.Join(tmp, "download")
 	got, err := fetch.File(a.URL, dl)
 	if err != nil {
-		return err
+		return fail(err)
 	}
+	task.Status("verifying")
 	want, err := fetch.Checksum(a.SHAURL, a.FileName)
 	if err != nil {
-		return fmt.Errorf("checksum for %s: %w", r.Name, err)
+		return fail(fmt.Errorf("checksum for %s: %w", r.Name, err))
 	}
 	if got != want {
-		return fmt.Errorf("checksum mismatch for %s: got %s, published %s", r.Name, got, want)
+		return fail(fmt.Errorf("checksum mismatch for %s: got %s, published %s", r.Name, got, want))
 	}
-	ui.Note("  sha256 verified %s…", got[:16])
+	ui.Detail("sha256 %s verified against %s", got, a.SHAURL)
 
 	bin := dl
 	switch a.Archive {
@@ -139,53 +163,64 @@ func installOne(lf *lock.File, r *Recipe, version string, withDocs bool) error {
 		bin, err = extractZip(dl, a.Member, tmp)
 	}
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	dst := filepath.Join(paths.Bin(), paths.Exe(r.Name))
 	if err := copyFile(bin, dst); err != nil {
-		return err
+		return fail(err)
 	}
 	if err := os.Chmod(dst, 0o755); err != nil {
-		return err
+		return fail(err)
 	}
+	ui.Detail("installed %s", dst)
 
 	t := lock.Tool{Name: r.Name, Version: version, Path: dst, SHA256: got, Source: "installed", InstalledAt: time.Now().UTC()}
-	if b, err := buildBundle(r, t, withDocs); err == nil {
-		t.Bundle = b
+	concepts := 0
+	if b, n, err := buildBundle(r, t, withDocs, task); err == nil {
+		t.Bundle, concepts = b, n
 	} else {
-		ui.Warn("bundle for %s not built: %v", r.Name, err)
+		ui.Warn("%s is installed, but kube could not learn it: %v", r.Name, err)
 	}
 	lf.Tools[r.Name] = t
 	if err := lf.Save(); err != nil {
-		return err
+		return fail(err)
 	}
 	audit.Write(audit.Entry{Kind: "install", Command: r.Name + "@" + version, Note: got})
-	ui.Success("%s %s installed and learned %s", ui.Bold(r.Name), version, ui.Dim("("+t.Bundle+")"))
+	task.Done("%s %s ready %s", ui.Bold(r.Name), version, ui.Dim(fmt.Sprintf("· learned %d concepts", concepts)))
 	return nil
 }
 
-func buildBundle(r *Recipe, t lock.Tool, withDocs bool) (string, error) {
+// buildBundle learns a tool: its --help tree and docs, skills when the brain writes
+// them at install time, and the search index. It reports progress on task.
+func buildBundle(r *Recipe, t lock.Tool, withDocs bool, task *ui.Task) (string, int, error) {
 	var docs *bundle.DocSource
 	if withDocs && len(r.Docs.Pages) > 0 {
 		docs = &bundle.DocSource{RawBase: r.Docs.RawBase, Refs: r.Docs.Refs(t.Version), Pages: r.Docs.Pages}
 	}
+	task.Status("reading its --help")
 	name, err := bundle.Build(context.Background(), bundle.Spec{
 		Tool: r.Name, Version: t.Version, Binary: t.Path, Description: r.Description, Docs: docs,
+		Progress: func(s string) { task.Status("%s", s) },
 	})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
+	ui.Detail("bundle %s", filepath.Join(paths.Bundles(), name))
 	if learn.AtInstall() {
-		if _, err := learn.Distill(name); err != nil {
-			ui.Warn("skills for %s not learned: %v (the raw bundle is still usable)", name, err)
+		task.Status("writing skills")
+		if _, err := learn.Distill(name, task); err != nil {
+			ui.Detail("skills not written: %v (the bundle works without them)", err)
 		}
 	} else if learn.Model() != nil {
-		ui.Info("  (to add task skills written by the brain: kube bundle learn %s — takes a few minutes on a laptop CPU)", r.Name)
+		ui.Detail("skills: run `kube bundle learn %s` to have the brain write them (minutes on a laptop CPU)", r.Name)
 	}
-	if _, err := IndexBundle(name); err != nil {
-		ui.Warn("index for %s not built: %v", name, err)
+	task.Status("indexing")
+	ix, err := IndexBundle(name)
+	if err != nil {
+		ui.Warn("search index for %s not built: %v", name, err)
+		return name, 0, nil
 	}
-	return name, nil
+	return name, len(ix.Docs), nil
 }
 
 // IndexBundle (re)builds a bundle's okf.index, with semantic vectors when the
@@ -198,7 +233,7 @@ func IndexBundle(folder string) (*okfindex.Index, error) {
 	}
 	ix, err := okfindex.Build(context.Background(), folder, embed, embedModel)
 	if err != nil && embed != nil {
-		ui.Warn("%v; indexing without them", err)
+		ui.Detail("%v; indexing without them", err)
 		ix, err = okfindex.Build(context.Background(), folder, nil, "")
 	}
 	if err == nil {
@@ -206,14 +241,19 @@ func IndexBundle(folder string) (*okfindex.Index, error) {
 		if ix.EmbedModel != "" {
 			vec = ", with semantic vectors"
 		}
-		ui.Note("  indexed %d concepts%s", len(ix.Docs), vec)
+		ui.Detail("indexed %d concepts%s", len(ix.Docs), vec)
 	}
 	return ix, err
 }
 
 // EnsureBundle builds the bundle of a tool that is in tools.lock but has none yet
 // (a tool adopted from PATH, or one whose bundle was deleted).
-func EnsureBundle(name string, withDocs bool) error {
+func EnsureBundle(name string, withDocs bool) error { return learnTool(name, withDocs, false) }
+
+// Relearn rebuilds a tool's bundle from the binary on disk (after an upgrade, say).
+func Relearn(name string, withDocs bool) error { return learnTool(name, withDocs, true) }
+
+func learnTool(name string, withDocs, force bool) error {
 	lf, err := lock.Load()
 	if err != nil {
 		return err
@@ -222,7 +262,7 @@ func EnsureBundle(name string, withDocs bool) error {
 	if !ok {
 		return fmt.Errorf("%s is not installed", name)
 	}
-	if t.Bundle != "" {
+	if t.Bundle != "" && !force {
 		if _, err := os.Stat(filepath.Join(paths.Bundles(), t.Bundle)); err == nil {
 			return nil
 		}
@@ -231,11 +271,13 @@ func EnsureBundle(name string, withDocs bool) error {
 	if v := Detect(r, t.Path); v != "" {
 		t.Version = v
 	}
-	ui.Step("learning %s %s (building its bundle)", t.Name, t.Version)
-	b, err := buildBundle(r, t, withDocs)
+	task := ui.Start("Learning " + t.Name + " " + t.Version)
+	b, n, err := buildBundle(r, t, withDocs, task)
 	if err != nil {
+		task.Fail(err)
 		return err
 	}
+	task.Done("Learned %s %s %s", ui.Bold(t.Name), t.Version, ui.Dim(fmt.Sprintf("· %d concepts", n)))
 	t.Bundle = b
 	lf.Tools[name] = t
 	return lf.Save()

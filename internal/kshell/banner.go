@@ -8,11 +8,11 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/kube-ai/kube/internal/config"
-	"github.com/kube-ai/kube/internal/localmodel"
-	"github.com/kube-ai/kube/internal/lock"
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/config"
+	"github.com/mudassarm30/kube-ai/internal/localmodel"
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 var logo = []string{
@@ -124,14 +124,13 @@ func offerBrain() {
 		fmt.Println()
 		return
 	}
-	if err := localmodel.Pull("small", os.Stdout); err != nil {
+	if err := localmodel.Pull("small"); err != nil {
 		ui.Warn("brain download stopped: %v. Run `kube model pull` to resume.", err)
 		return
 	}
-	if err := localmodel.Pull("embed", os.Stdout); err != nil {
+	if err := localmodel.Pull("embed"); err != nil {
 		ui.Warn("search model: %v", err)
 	}
-	ui.Success("kube's brain is ready.")
 	fmt.Println()
 }
 

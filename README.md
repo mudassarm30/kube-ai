@@ -52,6 +52,23 @@ One static binary for Linux, macOS and Windows (amd64 and arm64), with no runtim
 `tools.lock` pins each tool's binary version and bundle version together. If a binary changes outside kube, kube
 reports the drift.
 
+## What you see
+
+By default kube stays quiet, the way Claude Code does. While it works it shows one live status line, an animated
+glyph with what it is doing and for how long:
+
+```
+✻ Installing kubectl v1.37.3… reading the docs 2/5  11s
+✶ Thinking…  6s
+```
+
+When each piece of work finishes, that line turns into a single result (`✓ kubectl v1.37.3 ready · learned 157
+concepts`). Then comes the plan, and one question before anything runs.
+
+`-v` shows everything for one command: download URLs and checksums, the docs fetched, file paths, which concepts
+the brain was given, and how long each stage took. `kube verbose on` keeps it that way; `kube verbose off` (the
+default) goes back to quiet.
+
 ## The brain
 
 kube thinks with a small language model that runs on your own computer, offline. The installers stay small:

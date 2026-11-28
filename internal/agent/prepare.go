@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/install"
-	"github.com/kube-ai/kube/internal/learn"
-	"github.com/kube-ai/kube/internal/llm"
-	"github.com/kube-ai/kube/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/install"
+	"github.com/mudassarm30/kube-ai/internal/learn"
+	"github.com/mudassarm30/kube-ai/internal/llm"
+	"github.com/mudassarm30/kube-ai/internal/lock"
 )
 
 // Need is one tool a prompt requires.
@@ -95,12 +95,7 @@ func ensureTool(model llm.Provider, n Need, opt Options) error {
 		if !r.Supported(runtime.GOOS) {
 			return fmt.Errorf("%s runs only on %s", n.Name, strings.Join(r.OSes, "/"))
 		}
-		why := ""
-		if n.Why != "" {
-			why = " (" + n.Why + ")"
-		}
-		fmt.Printf("This task needs %s%s, which is not installed.\n", n.Name, why)
-		return install.Install(n.Name, opt.WithDocs)
+		return install.InstallFor(n.Name, "This needs "+n.Name+", which kube hasn't learned yet", opt.WithDocs)
 	}
 	if model == nil {
 		return fmt.Errorf("no recipe for %s and no model to find one", n.Name)

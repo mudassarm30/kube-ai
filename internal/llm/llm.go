@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/kube-ai/kube/internal/config"
-	"github.com/kube-ai/kube/internal/localmodel"
+	"github.com/mudassarm30/kube-ai/internal/config"
+	"github.com/mudassarm30/kube-ai/internal/localmodel"
 )
 
 // Request is one model call. Schema, when set, constrains the reply to JSON of

@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/bundle"
-	"github.com/kube-ai/kube/internal/config"
-	"github.com/kube-ai/kube/internal/llm"
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/bundle"
+	"github.com/mudassarm30/kube-ai/internal/config"
+	"github.com/mudassarm30/kube-ai/internal/llm"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // MaxSkills caps the Skill concepts written per bundle.
@@ -82,7 +82,11 @@ func AtInstall() bool {
 }
 
 // Distill adds Skill concepts to a built bundle folder. Without a model it does nothing.
-func Distill(folder string) (int, error) {
+func Distill(folder string, job *ui.Task) (int, error) {
+	if job == nil {
+		job = ui.Start("Writing skills for " + folder)
+		defer job.Done("")
+	}
 	model := Model()
 	if model == nil {
 		return 0, nil
@@ -103,7 +107,8 @@ func Distill(folder string) (int, error) {
 			fmt.Fprintf(&catalogue, "%s | %s | %s\n", c.ID, c.Title, c.Description)
 		}
 	}
-	ui.Info("  learning %s: choosing the tasks worth a skill (%s)", folder, model.Name())
+	job.Status("choosing the tasks worth a skill")
+	ui.Detail("skills for %s written by %s", folder, model.Name())
 
 	maxSkills := MaxSkills
 	if !model.Budget().ToolOverviews {
@@ -150,7 +155,8 @@ Reply with ONLY JSON: {"tasks":[{"slug":"kebab-case","title":"...","reads":["id"
 
 	dir := filepath.Join(paths.Bundles(), folder)
 	written := 0
-	for _, t := range plan.Tasks {
+	for i, t := range plan.Tasks {
+		job.Status("writing skill %d/%d: %s", i+1, len(plan.Tasks), t.Title)
 		var material strings.Builder
 		var sources []string
 		for _, id := range t.Reads {
@@ -178,12 +184,12 @@ Reply with ONLY JSON: {"description":"one sentence","body":"markdown, starting w
 
 %s`, t.Title, agent.Tool, agent.Version, skillWordBudget, material.String())})
 		if err != nil {
-			ui.Warn("skill %s: %v", t.Slug, err)
+			ui.Detail("skill %s: %v", t.Slug, err)
 			continue
 		}
 		var s skill
 		if err := decode(reply, &s); err != nil || strings.TrimSpace(s.Body) == "" {
-			ui.Warn("skill %s: unusable reply", t.Slug)
+			ui.Detail("skill %s: unusable reply", t.Slug)
 			continue
 		}
 		if words := strings.Fields(s.Body); len(words) > skillWordBudget*3/2 {
@@ -194,7 +200,7 @@ Reply with ONLY JSON: {"description":"one sentence","body":"markdown, starting w
 		}
 		written++
 	}
-	ui.Info("  learned %d skills", written)
+	ui.Detail("wrote %d skills", written)
 	return written, nil
 }
 

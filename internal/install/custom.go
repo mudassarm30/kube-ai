@@ -4,14 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/audit"
-	"github.com/kube-ai/kube/internal/lock"
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/audit"
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // TrustedHosts are the only hosts a model-proposed download may come from.
@@ -60,11 +59,10 @@ func InstallProposal(p Proposal, withDocs bool) error {
 	if p.FileName == "" {
 		p.FileName = p.URL[strings.LastIndex(p.URL, "/")+1:]
 	}
-	ui.Info("kube has no recipe for %s; the model proposes:", p.Name)
-	ui.Info("  %s %s for %s/%s", p.Name, p.Version, runtime.GOOS, runtime.GOARCH)
-	ui.Info("  download  %s", p.URL)
-	ui.Info("  checksum  %s", p.ChecksumURL)
-	if !ui.ConfirmDestructive("Installing software from a model-chosen source.") {
+	ui.Info("kube has no recipe for %s. The brain found %s %s at:", ui.Bold(p.Name), p.Name, p.Version)
+	ui.Info("  %s", ui.Dim(p.URL))
+	ui.Detail("checksum %s", p.ChecksumURL)
+	if !ui.ConfirmDestructive("This software comes from a source the brain chose.") {
 		return errors.New("cancelled")
 	}
 	r := &Recipe{

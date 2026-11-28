@@ -18,8 +18,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kube-ai/kube/internal/bundle"
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/bundle"
+	"github.com/mudassarm30/kube-ai/internal/paths"
 )
 
 const FileName = "okf.index"

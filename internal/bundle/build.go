@@ -11,8 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kube-ai/kube/internal/fetch"
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/fetch"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 type DocSource struct {
@@ -27,6 +28,14 @@ type Spec struct {
 	Binary      string
 	Description string
 	Docs        *DocSource
+	// Progress receives short status text ("reading the docs 2/6").
+	Progress func(string)
+}
+
+func (s Spec) progress(format string, a ...any) {
+	if s.Progress != nil {
+		s.Progress(fmt.Sprintf(format, a...))
+	}
 }
 
 const (
@@ -77,7 +86,7 @@ func Build(ctx context.Context, s Spec) (string, error) {
 	if s.Docs != nil {
 		docIDs, err := buildDocs(ctx, tmp, s)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "! docs for %s: %v\n", s.Tool, err)
+			ui.Detail("docs for %s: %v", s.Tool, err)
 		}
 		ids = append(ids, docIDs...)
 	}
@@ -206,7 +215,8 @@ var (
 func buildDocs(ctx context.Context, dir string, s Spec) ([]string, error) {
 	var ids []string
 	var firstErr error
-	for _, page := range s.Docs.Pages {
+	for i, page := range s.Docs.Pages {
+		s.progress("reading the docs %d/%d", i+1, len(s.Docs.Pages))
 		text, ref, err := fetchPage(s.Docs, page)
 		if err != nil {
 			if firstErr == nil {
@@ -214,12 +224,16 @@ func buildDocs(ctx context.Context, dir string, s Spec) ([]string, error) {
 			}
 			continue
 		}
+		ui.Detail("docs %s/%s/%s", s.Docs.RawBase, ref, page)
 		pageTitle, body := splitFrontmatter(text)
 		pageSlug := Slug(strings.TrimSuffix(filepath.Base(page), ".md"))
 		source := fmt.Sprintf("%s/%s/%s", s.Docs.RawBase, ref, page)
-		for _, sec := range sections(body) {
+		for n, sec := range sections(body) {
 			if len(strings.Fields(sec.body)) < 20 {
 				continue
+			}
+			if strings.TrimSpace(sec.title) == "" {
+				sec.title = fmt.Sprintf("part %d", n+1)
 			}
 			id := fmt.Sprintf("kube.%s.doc.%s.%s", s.Tool, pageSlug, Slug(sec.title))
 			title := pageTitle + ": " + sec.title

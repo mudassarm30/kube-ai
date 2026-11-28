@@ -6,7 +6,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,19 +15,19 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/kube-ai/kube/internal/agent"
-	"github.com/kube-ai/kube/internal/bundle"
-	"github.com/kube-ai/kube/internal/config"
-	"github.com/kube-ai/kube/internal/install"
-	"github.com/kube-ai/kube/internal/kshell"
-	"github.com/kube-ai/kube/internal/learn"
-	"github.com/kube-ai/kube/internal/llm"
-	"github.com/kube-ai/kube/internal/localmodel"
-	"github.com/kube-ai/kube/internal/lock"
-	"github.com/kube-ai/kube/internal/okfindex"
-	"github.com/kube-ai/kube/internal/osshell"
-	"github.com/kube-ai/kube/internal/paths"
-	"github.com/kube-ai/kube/internal/ui"
+	"github.com/mudassarm30/kube-ai/internal/agent"
+	"github.com/mudassarm30/kube-ai/internal/bundle"
+	"github.com/mudassarm30/kube-ai/internal/config"
+	"github.com/mudassarm30/kube-ai/internal/install"
+	"github.com/mudassarm30/kube-ai/internal/kshell"
+	"github.com/mudassarm30/kube-ai/internal/learn"
+	"github.com/mudassarm30/kube-ai/internal/llm"
+	"github.com/mudassarm30/kube-ai/internal/localmodel"
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/okfindex"
+	"github.com/mudassarm30/kube-ai/internal/osshell"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 var version = "0.1.0-dev"
@@ -52,13 +51,14 @@ Usage:
   kube model key                    store an API key for a provider (input hidden)
   kube model stop                   stop the built-in brain's background server
   kube init                         create ~/.kube-ai and adopt tools already on PATH
+  kube verbose on|off               show every detail, or just the status line (default)
   kube version
 
 Flags:
   -y, --yes      do not ask before non-destructive steps
   --dry-run      show the plan, run nothing
   --no-docs      build bundles from --help only (offline)
-  -v, --verbose  show how long each stage takes
+  -v, --verbose  show every detail for this command (kube verbose on|off to keep it)
 
 Data folder: %s
 `
@@ -81,6 +81,7 @@ func run(argv []string) error {
 			ui.AssumeYes = true
 		case a == "-v" || a == "--verbose":
 			opt.Verbose = true
+			ui.Verbose = true
 		case a == "--dry-run":
 			opt.DryRun = true
 		case a == "--no-docs":
@@ -107,6 +108,9 @@ func run(argv []string) error {
 	}
 	if err := paths.Ensure(); err != nil {
 		return err
+	}
+	if cfg, err := config.Load(); err == nil && cfg.Verbose {
+		ui.Verbose = true
 	}
 	if len(args) == 0 {
 		return shell()
@@ -143,6 +147,20 @@ func run(argv []string) error {
 		return nil
 	case "tools":
 		return tools()
+	case "verbose":
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if len(args) > 1 {
+			cfg.Verbose = args[1] == "on" || args[1] == "true" || args[1] == "1"
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+		}
+		ui.Info("verbose output is %s %s", ui.Bold(map[bool]string{true: "on", false: "off"}[cfg.Verbose]),
+			ui.Dim("(kube verbose on|off; -v for one command)"))
+		return nil
 	case "search":
 		return searchCmd(strings.Join(args[1:], " "))
 	case "bundle":
@@ -198,9 +216,10 @@ func searchCmd(q string) error {
 		ui.Info("nothing found for %q", q)
 	}
 	for _, h := range hits {
-		ui.Info("%4.2f  %-9s %s\n      %s\n      %s", h.Score, h.Doc.Type, h.Doc.Title, h.Doc.Description, h.FilePath())
+		ui.Info("%s %s  %s", ui.Brand("•"), ui.Bold(h.Doc.Title), ui.Dim(clip(h.Doc.Description, 70)))
+		ui.Detail("  %.2f %s  %s", h.Score, h.Doc.Type, h.FilePath())
 	}
-	ui.Info("(%d bundles searched in %s)", len(indexes), time.Since(start).Round(time.Millisecond))
+	ui.Detail("%d bundles searched in %s", len(indexes), time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
@@ -223,14 +242,14 @@ func bundleCmd(args []string, withDocs bool) error {
 		if learn.Model() == nil {
 			return fmt.Errorf("no brain available to write skills (kube model pull, or kube model use anthropic)")
 		}
-		n, err := learn.Distill(t.Bundle)
+		n, err := learn.Distill(t.Bundle, nil)
 		if err != nil {
 			return err
 		}
 		if _, err := install.IndexBundle(t.Bundle); err != nil {
 			return err
 		}
-		ui.Info("added %d skills to %s", n, t.Bundle)
+		ui.Success("Wrote %d skills for %s", n, t.Name)
 		return nil
 	}
 	if args[0] != "build" || len(args) < 2 {
@@ -240,29 +259,10 @@ func bundleCmd(args []string, withDocs bool) error {
 	if err != nil {
 		return err
 	}
-	t, ok := lf.Tools[args[1]]
-	if !ok {
+	if _, ok := lf.Tools[args[1]]; !ok {
 		return fmt.Errorf("%s is not installed; run kube install %s", args[1], args[1])
 	}
-	r := install.Recipes[t.Name]
-	if v := install.Detect(r, t.Path); v != "" {
-		t.Version = v // the bundle always follows the binary actually on disk
-	}
-	var docs *bundle.DocSource
-	if withDocs && len(r.Docs.Pages) > 0 {
-		docs = &bundle.DocSource{RawBase: r.Docs.RawBase, Refs: r.Docs.Refs(t.Version), Pages: r.Docs.Pages}
-	}
-	name, err := bundle.Build(context.Background(), bundle.Spec{Tool: t.Name, Version: t.Version, Binary: t.Path, Description: r.Description, Docs: docs})
-	if err != nil {
-		return err
-	}
-	if _, err := install.IndexBundle(name); err != nil {
-		ui.Warn("index: %v", err)
-	}
-	t.Bundle = name
-	lf.Tools[t.Name] = t
-	ui.Info("built %s", name)
-	return lf.Save()
+	return install.Relearn(args[1], withDocs)
 }
 
 func modelCmd(args []string, flags map[string]string) error {
@@ -321,15 +321,15 @@ func modelCmd(args []string, flags map[string]string) error {
 		if len(args) > 1 {
 			tier = args[1]
 		}
-		if err := localmodel.Pull(tier, os.Stdout); err != nil {
+		if err := localmodel.Pull(tier); err != nil {
 			return err
 		}
 		if tier != "embed" {
-			if err := localmodel.Pull("embed", os.Stdout); err != nil {
-				ui.Warn("embedding model: %v (search still works without it)", err)
+			if err := localmodel.Pull("embed"); err != nil {
+				ui.Warn("search model: %v (search still works without it)", err)
 			}
 		}
-		ui.Info("✓ the built-in brain is ready (%s). Prompts use it unless you choose a provider with `kube model use`.", tier)
+		ui.Detail("prompts use the built-in brain unless you choose a provider with `kube model use`")
 		return nil
 	case "stop":
 		localmodel.Stop("chat")
@@ -381,4 +381,18 @@ func modelCmd(args []string, flags map[string]string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown model command %q", args[0])
+}
+
+// clip shortens s to n characters on a word boundary.
+func clip(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	cut := string(r[:n])
+	if i := strings.LastIndex(cut, " "); i > n/2 {
+		cut = cut[:i]
+	}
+	return cut + "…"
 }

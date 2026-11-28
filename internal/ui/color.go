@@ -61,9 +61,7 @@ func Risk(r string) string {
 // Command formats a shell command line the way the Kube Shell shows it.
 func Command(c string) string { return Teal("❯ ") + Bold(c) }
 
-func Success(format string, a ...any) { fmt.Println(Green("✓ ") + fmt.Sprintf(format, a...)) }
-func Step(format string, a ...any)    { fmt.Println(Brand("→ ") + fmt.Sprintf(format, a...)) }
-func Note(format string, a ...any)    { fmt.Println(Dim(fmt.Sprintf(format, a...))) }
+func Success(format string, a ...any) { Println(Green("✓ ") + fmt.Sprintf(format, a...)) }
 
 // Plain strips nothing; kept so callers can build strings uniformly.
 func Plain(s string) string { return strings.TrimSpace(s) }

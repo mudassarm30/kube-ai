@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/kube-ai/kube/internal/fetch"
+	"github.com/mudassarm30/kube-ai/internal/fetch"
 )
 
 // Artifact is one downloadable file for one OS/arch.

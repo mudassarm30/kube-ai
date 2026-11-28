@@ -13,9 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
 // Server is a running llama-server that kube started.
@@ -90,6 +92,9 @@ func ensure(kind string, m Model) (Server, error) {
 	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Dir(bin), "DYLD_LIBRARY_PATH="+filepath.Dir(bin))
 	cmd.Stdout, cmd.Stderr = logf, logf
 	detach(cmd) // keeps running after this kube command ends, so the next prompt is fast
+	task := ui.Start(map[string]string{"chat": "Waking the brain", "embed": "Waking the search model"}[kind])
+	defer task.Done("")
+	ui.Detail("%s %s", bin, strings.Join(args, " "))
 	if err := cmd.Start(); err != nil {
 		return Server{}, err
 	}

@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/paths"
 )
 
 type Entry struct {

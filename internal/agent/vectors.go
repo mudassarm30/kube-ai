@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/kube-ai/kube/internal/localmodel"
-	"github.com/kube-ai/kube/internal/okfindex"
+	"github.com/mudassarm30/kube-ai/internal/localmodel"
+	"github.com/mudassarm30/kube-ai/internal/okfindex"
 )
 
 // QueryVector embeds the prompt with the brain's embedding model when the indexes

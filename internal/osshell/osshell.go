@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/kube-ai/kube/internal/kshell"
-	"github.com/kube-ai/kube/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/kshell"
+	"github.com/mudassarm30/kube-ai/internal/paths"
 )
 
 type Shell struct {
