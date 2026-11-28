@@ -169,6 +169,18 @@ func crawl(ctx context.Context, bin string) []command {
 	wg.Add(1)
 	visit(nil, "", 0)
 	wg.Wait()
+	// kubectl keeps its global flags on a separate "options" page
+	if h := runHelp(ctx, bin, []string{"options"}); h != "" && strings.Contains(h, "--") {
+		seen := false
+		for _, c := range out {
+			if len(c.path) == 1 && c.path[0] == "options" {
+				seen = true
+			}
+		}
+		if !seen {
+			out = append(out, command{path: []string{"options"}, short: "global options", help: h})
+		}
+	}
 	return out
 }
 
@@ -331,4 +343,32 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// Subcommands lists the subcommands a cobra-style --help page names.
+func Subcommands(help string) []string {
+	var out []string
+	for _, s := range subcommands(help) {
+		out = append(out, s[0])
+	}
+	return out
+}
+
+var flagLineRe = regexp.MustCompile(`^\s+(?:-([A-Za-z0-9]), )?--([A-Za-z0-9][\w-]*)`)
+var shortOnlyRe = regexp.MustCompile(`^\s+-([A-Za-z0-9])[,=\s]`)
+
+// Flags returns the long and short flags a --help page documents.
+func Flags(help string) (long, short map[string]bool) {
+	long, short = map[string]bool{}, map[string]bool{}
+	for _, line := range strings.Split(help, "\n") {
+		if m := flagLineRe.FindStringSubmatch(line); m != nil {
+			long[m[2]] = true
+			if m[1] != "" {
+				short[m[1]] = true
+			}
+		} else if m := shortOnlyRe.FindStringSubmatch(line); m != nil {
+			short[m[1]] = true
+		}
+	}
+	return long, short
 }

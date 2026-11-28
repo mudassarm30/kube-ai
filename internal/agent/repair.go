@@ -1,0 +1,210 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mudassarm30/kube-ai/internal/check"
+	"github.com/mudassarm30/kube-ai/internal/install"
+	"github.com/mudassarm30/kube-ai/internal/lessons"
+	"github.com/mudassarm30/kube-ai/internal/llm"
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/okfindex"
+	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/ui"
+)
+
+var kubeInstallRe = regexp.MustCompile(`^\s*kube\s+install\s+([a-z0-9-]+)`)
+
+// dropLearnedInstalls removes "kube install X" steps for tools kube has already learned.
+func dropLearnedInstalls(p *Plan, lf *lock.File) *Plan {
+	var keep []Step
+	for _, s := range p.Steps {
+		if m := kubeInstallRe.FindStringSubmatch(s.Command); m != nil {
+			if t, ok := lf.Tools[m[1]]; ok && t.Bundle != "" {
+				ui.Detail("dropped %q: %s is already learned", s.Command, m[1])
+				continue
+			}
+		}
+		keep = append(keep, s)
+	}
+	p.Steps = keep
+	return p
+}
+
+const maxRepairs = 2
+
+// checkAndRepair validates the plan against the bundles and, when a command uses a
+// subcommand or flag the tool does not have, asks the brain to fix it with the
+// tool's own help page and the matching docs in front of it. Each fix becomes a lesson.
+func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt, system string,
+	lf *lock.File, indexes []*okfindex.Index, think *ui.Task) (*Plan, []Issue) {
+	issues := Validate(plan, lf)
+	if len(issues) == 0 {
+		return plan, nil
+	}
+	original := issues
+	for attempt := 1; attempt <= maxRepairs && len(issues) > 0; attempt++ {
+		for _, is := range issues {
+			ui.Detail("checker: %s", is)
+		}
+		think.Status("checking the plan against %s's docs", issues[0].Tool)
+		fixed, err := askForFix(ctx, model, system, prompt, plan, issueText(issues), issueKnowledge(issues, prompt, indexes))
+		if err != nil {
+			ui.Detail("repair failed: %v", err)
+			break
+		}
+		plan = dropLearnedInstalls(fixed, lf)
+		issues = Validate(plan, lf)
+	}
+	if len(issues) == 0 {
+		for _, is := range original {
+			record(lf, is.Tool, lessons.Lesson{
+				Title: fmt.Sprintf("%s %s", is.Command, is.Problem),
+				Asked: prompt,
+				Wrong: fmt.Sprintf("`%s` %s. Its --help lists: %s", is.Command, is.Problem, is.Valid),
+				Works: planCommands(plan),
+			})
+		}
+	}
+	return plan, issues
+}
+
+// Issue is a checker finding.
+type Issue = check.Issue
+
+// Validate checks a plan's commands against the learned bundles.
+func Validate(p *Plan, lf *lock.File) []Issue {
+	var cmds []string
+	for _, s := range p.Steps {
+		cmds = append(cmds, s.Command)
+	}
+	return check.Commands(cmds, lf)
+}
+
+func issueText(issues []Issue) string {
+	var b strings.Builder
+	for _, is := range issues {
+		fmt.Fprintf(&b, "- %s\n", is)
+	}
+	return b.String()
+}
+
+// issueKnowledge gathers the help page of each offending command plus the concepts
+// that match the request and the problem.
+func issueKnowledge(issues []Issue, prompt string, indexes []*okfindex.Index) string {
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, is := range issues {
+		q := prompt + " " + is.Command + " " + is.Problem
+		for _, h := range okfindex.Search(indexes, q, okfindex.Options{K: 4}) {
+			if seen[h.Doc.ID] {
+				continue
+			}
+			seen[h.Doc.ID] = true
+			body := okfindex.Excerpt(h.Body(), q, 2500)
+			fmt.Fprintf(&b, "<concept id=%q>\n%s\n</concept>\n\n", h.Doc.ID, body)
+		}
+	}
+	return b.String()
+}
+
+func askForFix(ctx context.Context, model llm.Provider, system, prompt string, plan *Plan, problems, knowledge string) (*Plan, error) {
+	user := fmt.Sprintf(`%s
+Request: %s
+
+The previous plan was:
+%s
+
+It is wrong:
+%s
+Using only the commands and flags shown in the knowledge above, write a corrected plan for the request.
+If the tool needs a configuration file for this, write it first with a here-document, then pass it to the command.`,
+		knowledge, prompt, planCommands(plan), problems)
+	if model.Remote() {
+		user = Redact(user)
+	}
+	reply, err := model.Complete(ctx, llm.Request{System: system, User: user, Schema: PlanSchema, MaxTokens: 2048})
+	if err != nil {
+		return nil, err
+	}
+	return parsePlan(reply)
+}
+
+// repairAfterFailure asks the brain to fix a plan whose command failed when run.
+func (r *runner) repairAfterFailure(plan *Plan, results []ran) (*Plan, bool) {
+	if r.model == nil {
+		return nil, false
+	}
+	failed := results[len(results)-1]
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	t := ui.Start("Fixing the plan")
+	defer t.Done("")
+	out := denoise(failed.output)
+	if len(out) > 2000 {
+		out = out[len(out)-2000:]
+	}
+	problem := fmt.Sprintf("- `%s` failed with exit code %d:\n%s\n", failed.step.Command, failed.code, out)
+	knowledge := issueKnowledge([]Issue{{Command: strings.Split(failed.step.Command, "\n")[0], Problem: lastLines(out, 3)}}, r.prompt, r.indexes)
+	fixed, err := askForFix(ctx, r.model, r.system, r.prompt, plan, problem, knowledge)
+	if err != nil || len(fixed.Steps) == 0 {
+		return nil, false
+	}
+	fixed = dropLearnedInstalls(fixed, r.lf)
+	if issues := Validate(fixed, r.lf); len(issues) > 0 {
+		ui.Detail("the fixed plan still fails the checker: %s", issues[0])
+		return nil, false
+	}
+	if planCommands(fixed) == planCommands(plan) {
+		return nil, false // nothing changed: don't run the same thing twice
+	}
+	r.failedBefore = &failed
+	return fixed, true
+}
+
+func (r *runner) recordRuntimeLesson(plan *Plan) {
+	f := r.failedBefore
+	out := lastLines(denoise(f.output), 3)
+	args := check.ShellFields(strings.Split(f.step.Command, "\n")[0])
+	tool := "kube"
+	if len(args) > 0 {
+		tool = strings.TrimSuffix(filepath.Base(args[0]), ".exe")
+	}
+	record(r.lf, tool, lessons.Lesson{
+		Title: fmt.Sprintf("%s failed: %s", clip(strings.Split(f.step.Command, "\n")[0], 60), clip(out, 80)),
+		Asked: r.prompt,
+		Wrong: fmt.Sprintf("`%s` failed (exit %d): %s", strings.Split(f.step.Command, "\n")[0], f.code, out),
+		Works: planCommands(plan),
+	})
+}
+
+func record(lf *lock.File, tool string, l lessons.Lesson) {
+	l.Tool = tool
+	if t, ok := lf.Tools[tool]; ok {
+		l.Version = t.Version
+	}
+	folder, err := lessons.Record(l)
+	if err != nil {
+		ui.Detail("lesson not saved: %v", err)
+		return
+	}
+	_ = os.Remove(filepath.Join(paths.Bundles(), folder, okfindex.FileName))
+	if _, err := install.IndexBundle(folder); err != nil {
+		ui.Detail("lesson index: %v", err)
+	}
+	ui.Info("%s %s", ui.Brand("✻"), ui.Dim("Learned: "+l.Title))
+}
+
+func planCommands(p *Plan) string {
+	var cmds []string
+	for _, s := range p.Steps {
+		cmds = append(cmds, s.Command)
+	}
+	return strings.Join(cmds, "\n")
+}

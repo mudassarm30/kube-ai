@@ -23,6 +23,7 @@ import (
 	"github.com/mudassarm30/kube-ai/internal/bundle"
 	"github.com/mudassarm30/kube-ai/internal/config"
 	"github.com/mudassarm30/kube-ai/internal/install"
+	"github.com/mudassarm30/kube-ai/internal/lessons"
 	"github.com/mudassarm30/kube-ai/internal/llm"
 	"github.com/mudassarm30/kube-ai/internal/lock"
 	"github.com/mudassarm30/kube-ai/internal/okfindex"
@@ -164,16 +165,20 @@ func Run(prompt string, opt Options) error {
 	ui.Detail("planning with %s", model.Name())
 	reply, err := model.Complete(ctx, llm.Request{System: system, User: user, Schema: PlanSchema, MaxTokens: 2048})
 	if err != nil {
+		think.Done("")
 		return err
 	}
 	tm.mark("planned")
-	think.Done("")
 	plan, err := parsePlan(reply)
 	if err != nil {
 		return fmt.Errorf("the model's plan was not valid JSON (%v); raw reply:\n%s", err, reply)
 	}
+	plan = dropLearnedInstalls(plan, lf)
+	plan, unresolved := checkAndRepair(ctx, model, plan, prompt, system, lf, indexes, think)
+	think.Done("")
 	audit.Write(audit.Entry{Kind: "plan", Prompt: prompt, Note: mustJSON(plan)})
-	return execute(plan, sh, model, prompt, opt)
+	r := &runner{model: model, sh: sh, prompt: prompt, system: system, opt: opt, lf: lf, indexes: indexes}
+	return r.execute(plan, unresolved, 0)
 }
 
 func names(ns []Need) string {
@@ -206,6 +211,15 @@ func Indexes(lf *lock.File) []*okfindex.Index {
 		}
 		out = append(out, ix)
 	}
+	if lessons.Exists() {
+		ix, ok := okfindex.Load(lessons.Folder)
+		if !ok {
+			ix, _ = install.IndexBundle(lessons.Folder)
+		}
+		if ix != nil {
+			out = append(out, ix)
+		}
+	}
 	return out
 }
 
@@ -219,7 +233,19 @@ type ran struct {
 	output string
 }
 
-func execute(plan *Plan, sh osshell.Shell, model llm.Provider, prompt string, opt Options) error {
+type runner struct {
+	failedBefore *ran // the failed step a repaired plan replaced
+	model        llm.Provider
+	sh           osshell.Shell
+	prompt       string
+	system       string
+	opt          Options
+	lf           *lock.File
+	indexes      []*okfindex.Index
+}
+
+func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
+	sh, model, prompt, opt := r.sh, r.model, r.prompt, r.opt
 	if plan.Question != "" && len(plan.Steps) == 0 {
 		ui.Info("%s %s", ui.Brand("?"), plan.Question)
 		return nil
@@ -244,8 +270,12 @@ func execute(plan *Plan, sh osshell.Shell, model llm.Provider, prompt string, op
 	}
 
 	// A question (every step only reads) runs straight away: no plan, no confirmation.
-	// Anything that changes the cluster is shown first and needs a yes.
-	if worst != RiskRead || opt.DryRun || ui.Verbose {
+	// Anything that changes the cluster, a repaired plan, or one the checker could not
+	// fully verify is shown first and needs a yes.
+	if worst != RiskRead || opt.DryRun || ui.Verbose || attempt > 0 || len(unresolved) > 0 {
+		if worst == RiskRead {
+			worst = RiskChange // ask before running it
+		}
 		if plan.Explanation != "" {
 			ui.Info("%s", plan.Explanation)
 		}
@@ -259,6 +289,9 @@ func execute(plan *Plan, sh osshell.Shell, model llm.Provider, prompt string, op
 			if s.Why != "" {
 				ui.Detail("    %s", s.Why)
 			}
+		}
+		for _, is := range unresolved {
+			ui.Info("  %s %s", ui.Amber("!"), ui.Amber(fmt.Sprintf("`%s` %s according to its own --help", is.Command, is.Problem)))
 		}
 		ui.Info("")
 	}
@@ -310,7 +343,20 @@ func execute(plan *Plan, sh osshell.Shell, model llm.Provider, prompt string, op
 			break
 		}
 	}
+	if failed && attempt == 0 && worst != RiskRead {
+		// a change failed: read the error with the docs, fix the plan once, and offer it
+		if fixed, ok := r.repairAfterFailure(plan, results); ok {
+			ui.Info("%s %s", ui.Amber("●"), "That failed; kube checked the docs and fixed the plan:")
+			if err := r.execute(fixed, nil, attempt+1); err != nil {
+				return err
+			}
+			return nil
+		}
+	}
 	answer(model, prompt, results, failed)
+	if !failed && attempt > 0 && r.failedBefore != nil {
+		r.recordRuntimeLesson(plan)
+	}
 	return nil
 }
 
@@ -523,6 +569,8 @@ Rules:
 - risk is "read" (changes nothing), "change", or "destructive" (deletes, drains, resets, overwrites).
 - Keep the plan short: the fewest commands that do the job.
 - explanation: one short sentence saying what the commands will do, e.g. "Creates an nginx Deployment with 3 replicas and a Service on port 80." Never describe the user or the request.
+- Do not copy image names, versions or digests from documentation examples unless the user asked for them.
+- Make sure the plan does everything the request asks for (counts, names, ports, replicas).
 - For a question, plan read-only commands that find the answer; kube runs them and then reports the answer.
 
 %s
@@ -550,10 +598,7 @@ func userPrompt(prompt string, hits []okfindex.Hit, b llm.Budget, cluster string
 	var s strings.Builder
 	s.WriteString("Relevant knowledge (from the installed tools' OKF bundles):\n\n")
 	for _, h := range hits {
-		body := h.Body()
-		if len(body) > b.CharsPerConcept {
-			body = body[:b.CharsPerConcept] + "\n[…]"
-		}
+		body := okfindex.Excerpt(h.Body(), prompt, b.CharsPerConcept)
 		fmt.Fprintf(&s, "<concept id=%q>\n%s\n</concept>\n\n", h.Doc.ID, body)
 	}
 	if cluster != "" {

@@ -112,6 +112,36 @@ kube starts the brain on `127.0.0.1` when a prompt needs it and leaves it runnin
 A hosted model gets a larger budget: more concepts, every tool's overview, a summary after each run, and skills
 written while a tool installs.
 
+## Checked against the docs, and learning from mistakes
+
+The brain can still write a command that doesn't exist, so kube checks every plan before it runs.
+
+- **Checking:** each command's subcommands and flags are compared with that tool's own `--help` pages in its
+  bundle, at the installed version. `kind create cluster --nodes=3` is caught right there: kind has no `--nodes`.
+- **Repairing:** kube sends the problem back to the brain together with the real help page and the matching docs
+  (for kind, the config-file section on `nodes:`), and asks for a corrected plan, up to twice. A change that
+  fails when it runs gets one repair too.
+- **Lessons:** each correction is saved as a Lesson concept in `bundles/_lessons`. It records what was asked,
+  what was wrong, and what works instead. Lessons are indexed and rank above everything else, so the next similar
+  request starts from the fix (`✻ Learned: kind create cluster has no flag --nodes`). They survive relearning
+  or upgrading a tool.
+
+A plan the checker still can't verify is shown with a warning and always asks before it runs.
+
+**Curated skills.** A small brain plans far better from a procedure than from raw documentation. So kube ships
+short, exact skills for the requests people make most:
+- a multi-node kind cluster;
+- creating and deleting local clusters;
+- deploying and exposing an app;
+- whether a cluster exists and is healthy;
+- debugging a crashing pod;
+- updates and rollbacks;
+- kubeadm init and join;
+- Helm basics.
+
+When a tool is learned, its skills are added to its bundle, but only if every command in them passes the checker
+against that version's `--help`.
+
 ## The OKF index
 
 Each bundle gets an `okf.index` when it's built:

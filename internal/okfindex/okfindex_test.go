@@ -1,6 +1,9 @@
 package okfindex
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestExpandAddsKubernetesTerms(t *testing.T) {
 	got := map[string]float64{}
@@ -45,5 +48,14 @@ func TestSearchRanksTheRightConcept(t *testing.T) {
 		if len(hits) == 0 || hits[0].Doc.Title != want {
 			t.Errorf("Search(%q) = %v, want %s", q, hits, want)
 		}
+	}
+}
+
+func TestExcerptKeepsTheRelevantPassage(t *testing.T) {
+	body := "intro line about images\n" + strings.Repeat("image: kindest/node:v1.16.4 pinned digest\n", 40) +
+		"## Multi-node clusters\nnodes:\n- role: control-plane\n- role: worker\n- role: worker\n" + strings.Repeat("unrelated text\n", 40)
+	got := Excerpt(body, "create a cluster with 3 nodes", 300)
+	if !strings.Contains(got, "role: worker") {
+		t.Fatalf("excerpt missed the multi-node example:\n%s", got)
 	}
 }

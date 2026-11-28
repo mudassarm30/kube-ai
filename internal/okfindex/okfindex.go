@@ -239,8 +239,11 @@ func Search(indexes []*Index, query string, o Options) []Hit {
 			if useVec {
 				s = 0.55*s + 0.45*math.Max(0, cosine(o.QueryVec, ix.Vectors[i]))
 			}
-			if d.Type == "Skill" {
+			switch d.Type {
+			case "Skill":
 				s *= 1.3 // a distilled procedure beats the raw page it came from
+			case "Lesson":
+				s *= 1.5 // what kube learned from its own mistakes comes first
 			}
 			if s > 0.05 {
 				hits = append(hits, Hit{Doc: d, Bundle: ix.Bundle, Score: s})
@@ -270,4 +273,56 @@ func cosine(q []float32, v []int8) float64 {
 		dot += float64(q[i]) * float64(v[i])
 	}
 	return dot / 127
+}
+
+// Excerpt returns the part of body, at most size characters, that best matches the
+// query: when a page must be cut to fit a small model, keep the relevant passage, not
+// the beginning of the page.
+func Excerpt(body, query string, size int) string {
+	if len(body) <= size {
+		return body
+	}
+	weights := map[string]float64{}
+	for _, t := range Expand(Tokens(query)) {
+		weights[t.term] = t.weight
+	}
+	lines := strings.Split(body, "\n")
+	lineTerms := make([][]string, len(lines))
+	for i, l := range lines {
+		for _, t := range Tokens(l) {
+			if weights[t] > 0 {
+				lineTerms[i] = append(lineTerms[i], t)
+			}
+		}
+	}
+	// score a window by the distinct query terms it covers (plus a little for repeats),
+	// so one term repeated on many lines does not beat a passage that covers the request
+	best, bestScore := 0, -1.0
+	for start := 0; start < len(lines); start++ {
+		n, hits := 0, 0
+		covered := map[string]bool{}
+		for j := start; j < len(lines) && n+len(lines[j])+1 <= size; j++ {
+			n += len(lines[j]) + 1
+			for _, t := range lineTerms[j] {
+				covered[t] = true
+				hits++
+			}
+		}
+		score := 0.05 * float64(hits)
+		for t := range covered {
+			score += weights[t]
+		}
+		if score > bestScore {
+			best, bestScore = start, score
+		}
+	}
+	var out strings.Builder
+	if best > 0 {
+		out.WriteString("[…]\n")
+	}
+	for j := best; j < len(lines) && out.Len()+len(lines[j])+1 <= size; j++ {
+		out.WriteString(lines[j])
+		out.WriteByte('\n')
+	}
+	return out.String() + "[…]"
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/mudassarm30/kube-ai/internal/lock"
 	"github.com/mudassarm30/kube-ai/internal/okfindex"
 	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/skills"
 	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
@@ -206,6 +207,8 @@ func buildBundle(r *Recipe, t lock.Tool, withDocs bool, task *ui.Task) (string, 
 		return "", 0, err
 	}
 	ui.Detail("bundle %s", filepath.Join(paths.Bundles(), name))
+	t.Bundle = name
+	skills.Add(t)
 	if learn.AtInstall() {
 		task.Status("writing skills")
 		if _, err := learn.Distill(name, task); err != nil {
