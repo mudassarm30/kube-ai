@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mudassarm30/kube-ai/internal/audit"
+	"github.com/mudassarm30/kube-ai/internal/config"
 	"github.com/mudassarm30/kube-ai/internal/lock"
 	"github.com/mudassarm30/kube-ai/internal/paths"
 	"github.com/mudassarm30/kube-ai/internal/ui"
@@ -28,17 +29,33 @@ type Proposal struct {
 	FileName    string `json:"fileName"`
 }
 
+// UntrustedError: a download from a host that is not trusted.
+type UntrustedError struct{ Host string }
+
+func (e *UntrustedError) Error() string {
+	return e.Host + " is not a trusted download host (trusted: " + strings.Join(Trusted(), ", ") + "; add one with kube trust add <host>)"
+}
+
+// Trusted is the built-in trusted hosts plus the ones the user added with `kube trust add`.
+func Trusted() []string {
+	out := append([]string{}, TrustedHosts...)
+	if cfg, err := config.Load(); err == nil {
+		out = append(out, cfg.TrustedHosts...)
+	}
+	return out
+}
+
 func trusted(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" {
 		return fmt.Errorf("%q is not an https URL", raw)
 	}
-	for _, h := range TrustedHosts {
+	for _, h := range Trusted() {
 		if u.Hostname() == h {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s is not a trusted download host (%s)", u.Hostname(), strings.Join(TrustedHosts, ", "))
+	return &UntrustedError{Host: u.Hostname()}
 }
 
 // InstallProposal installs a tool from a model-proposed source: https only, a

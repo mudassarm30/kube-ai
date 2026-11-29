@@ -15,7 +15,7 @@ const (
 var rank = map[string]int{RiskRead: 0, RiskChange: 1, RiskDestructive: 2}
 
 var (
-	destructiveRe = regexp.MustCompile(`(?i)(\bdelete\b|\bdrain\b|kubeadm\s+reset|\brm\s+-|\brmdir\b|\bremove-item\b|--force\b|--grace-period=0|\bscale\b.*--replicas[= ]0\b|\btruncate\b|\bmkfs|\bdd\s|\bcordon\b|\bhelm\s+uninstall\b|kind\s+delete|\bshutdown\b|\breboot\b|>\s*/etc/)`)
+	destructiveRe = regexp.MustCompile(`(?i)(\bdelete\b|\bdrain\b|kubeadm\s+reset|(^|[;&|]\s*|sudo\s+)rm\s|(^|[;&|]\s*)rmdir\b|\bremove-item\b|--force\b|--grace-period=0|\bscale\b.*--replicas[= ]0\b|\btruncate\b|\bmkfs|\bdd\s|\bcordon\b|\bhelm\s+uninstall\b|kind\s+delete|\bshutdown\b|\breboot\b|>\s*/etc/)`)
 	dryRunRe      = regexp.MustCompile(`^\s*kubectl\s+(apply|create|replace|patch|delete)\b.*--dry-run(=server|=client)?\b`)
 	readRe        = regexp.MustCompile(`(?i)^\s*(kubectl\s+(get|describe|logs|top|explain|api-resources|api-versions|version|cluster-info|config\s+(view|get-contexts|current-context)|auth\s+can-i|diff)|kubeadm\s+(version|config\s+print|certs\s+check-expiration|token\s+list)|helm\s+(list|ls|status|get|show|search|version|template)|kind\s+(get|version)|cat|ls|echo|which|uname|systemctl\s+status|journalctl|free|df|ip\s+a|hostname)\b`)
 )

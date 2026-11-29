@@ -34,6 +34,15 @@ type Recipe struct {
 	Docs DocSet
 	// NodeNotes are host-level prerequisites the recipe does not change by itself.
 	NodeNotes []string
+	// Needs are programs that must be installed (and running) for the tool to work.
+	Needs []Prereq
+}
+
+// Prereq is something a tool depends on that kube does not install itself.
+type Prereq struct {
+	Name    string     // shown to the user, e.g. "Docker"
+	AnyOf   []string   // programs that satisfy it, e.g. docker, podman
+	Running [][]string // per AnyOf entry: a command that succeeds only when it is running
 }
 
 // DocSet names docs in a git repository; Ref picks the git ref for a version.
@@ -117,6 +126,8 @@ var Recipes = map[string]*Recipe{
 	},
 	"kind": {
 		Name: "kind", Description: "Runs local Kubernetes clusters in containers (needs Docker or Podman)",
+		Needs: []Prereq{{Name: "Docker", AnyOf: []string{"docker", "podman"},
+			Running: [][]string{{"docker", "info"}, {"podman", "info"}}}},
 		VersionArgs: []string{"version"},
 		Latest:      func() (string, error) { return "v0.30.0", nil }, // pinned; override with kind@<version>
 		Artifact: func(v, goos, goarch string) Artifact {

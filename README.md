@@ -112,6 +112,30 @@ kube starts the brain on `127.0.0.1` when a prompt needs it and leaves it runnin
 A hosted model gets a larger budget: more concepts, every tool's overview, a summary after each run, and skills
 written while a tool installs.
 
+## Problems kube can't fix by itself
+
+Some failures have nothing to do with the plan, and kube never "repairs" those by rewriting commands:
+- **Before running a plan,** kube checks that every program it uses is installed, and that prerequisites are in
+  place: kind needs Docker or Podman installed and running.
+- **When a command fails,** kube sorts the failure into one of these:
+  - a program is missing;
+  - Docker isn't running;
+  - permission was refused;
+  - no cluster answers;
+  - the command itself is wrong.
+
+  Only the last one is repaired. The others get a plain explanation and what to do. Docker Desktop, for example,
+  is an application kube can't install, so kube says where to get it.
+
+## kube knows itself
+
+Questions about kube itself ("how do I add a trusted url?", "turn on verbose output") are answered from a small
+built-in OKF bundle about kube's own commands, not guessed from kubectl. "How do I…" and "what is…" questions get
+an answer, with the commands to use, rather than a plan that runs.
+
+`kube trust` lists the hosts kube may download tools from, and `kube trust add <host>` adds one, for example a
+company mirror. Downloads still need https and a published checksum, and every install still asks first.
+
 ## Checked against the docs, and learning from mistakes
 
 The brain can still write a command that doesn't exist, so kube checks every plan before it runs.

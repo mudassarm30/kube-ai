@@ -476,3 +476,9 @@ func uname(hc interp.HandlerContext, args []string) error {
 	}
 	return nil
 }
+
+// IsBuiltin reports whether the kube shell provides name itself (on systems without it).
+func IsBuiltin(name string) bool {
+	_, ok := builtins[name]
+	return ok
+}

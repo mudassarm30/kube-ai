@@ -30,6 +30,8 @@ type Config struct {
 	Model Model `json:"model"`
 	// Verbose shows every detail (URLs, checksums, paths, timings) instead of one status line.
 	Verbose bool `json:"verbose,omitempty"`
+	// TrustedHosts are extra hosts the user allows tool downloads from (kube trust add).
+	TrustedHosts []string `json:"trustedHosts,omitempty"`
 }
 
 func Load() (*Config, error) {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -14,7 +15,11 @@ import (
 	"github.com/mudassarm30/kube-ai/internal/learn"
 	"github.com/mudassarm30/kube-ai/internal/llm"
 	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/ui"
 )
+
+// ErrExplained: the problem was already explained to the user; nothing more to print.
+var ErrExplained = errors.New("explained")
 
 // Need is one tool a prompt requires.
 type Need struct {
@@ -78,6 +83,9 @@ Reply with ONLY JSON: {"tools":[{"name":"...","why":"..."}]}`, runtime.GOOS, run
 // on PATH but unknown to kube → adopt and learn; a recipe exists → install;
 // otherwise ask the model for an install source (vetted by install.InstallProposal).
 func ensureTool(model llm.Provider, n Need, opt Options) error {
+	if n.Name == "kube" {
+		return nil // kube's knowledge of itself is built in
+	}
 	lf, err := lock.Load()
 	if err != nil {
 		return err
@@ -97,6 +105,10 @@ func ensureTool(model llm.Provider, n Need, opt Options) error {
 		}
 		return install.InstallFor(n.Name, "This needs "+n.Name+", which kube hasn't learned yet", opt.WithDocs)
 	}
+	if a, ok := appFor(n.Name); ok {
+		ui.Info("%s %s is an application kube can't install for you. %s", ui.Amber("●"), a.Name, a.how())
+		return ErrExplained
+	}
 	if model == nil {
 		return fmt.Errorf("no recipe for %s and no model to find one", n.Name)
 	}
@@ -104,7 +116,14 @@ func ensureTool(model llm.Provider, n Need, opt Options) error {
 	if err != nil {
 		return err
 	}
-	return install.InstallProposal(p, opt.WithDocs)
+	err = install.InstallProposal(p, opt.WithDocs)
+	var untrusted *install.UntrustedError
+	if errors.As(err, &untrusted) {
+		ui.Info("%s kube only downloads from hosts you trust, and %s isn't one of them.", ui.Amber("●"), ui.Bold(untrusted.Host))
+		ui.Info("  If you trust it: %s, then ask again.", ui.Brand("kube trust add "+untrusted.Host))
+		return ErrExplained
+	}
+	return err
 }
 
 func proposeSource(model llm.Provider, n Need) (install.Proposal, error) {
@@ -145,6 +164,7 @@ var routes = []struct {
 	tool string
 	re   *regexp.Regexp
 }{
+	{"kube", regexp.MustCompile(`(?i)\b(kube (itself|shell|tool)|this (shell|tool)|trusted?( (url|urls|host|hosts|list))?|verbose|the brain|brain|kube model|lessons?|bundles?|okf|kube install|kube search)\b`)},
 	{"helm", regexp.MustCompile(`(?i)\b(helm|charts?|chart repo|bitnami|helm release)\b`)},
 	{"kind", regexp.MustCompile(`(?i)\b(kind|local (test )?cluster|cluster (in|on) docker|test cluster|throwaway cluster)\b`)},
 	{"kubeadm", regexp.MustCompile(`(?i)\b(kubeadm|control[ -]plane( node)?|join (a |this )?(worker|node)|worker node|bootstrap|this (machine|node|server) (as|into)|certs? (renew|expir)|upgrade the cluster)\b`)},
@@ -174,6 +194,9 @@ func Route(prompt string) []Need {
 		if !hasNeed(out, n) {
 			out = append(out, Need{Name: n, Why: "named in the request"})
 		}
+	}
+	if len(out) == 1 && out[0].Name == "kube" {
+		return out // a question about kube itself needs no Kubernetes tool
 	}
 	if (specific || len(out) > 0) && runtime.GOOS != "linux" {
 		// kubeadm only runs on Linux nodes; on Windows/macOS a cluster request routes to kind instead

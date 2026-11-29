@@ -21,6 +21,7 @@ import (
 
 	"github.com/mudassarm30/kube-ai/internal/audit"
 	"github.com/mudassarm30/kube-ai/internal/bundle"
+	"github.com/mudassarm30/kube-ai/internal/check"
 	"github.com/mudassarm30/kube-ai/internal/config"
 	"github.com/mudassarm30/kube-ai/internal/install"
 	"github.com/mudassarm30/kube-ai/internal/lessons"
@@ -29,6 +30,7 @@ import (
 	"github.com/mudassarm30/kube-ai/internal/okfindex"
 	"github.com/mudassarm30/kube-ai/internal/osshell"
 	"github.com/mudassarm30/kube-ai/internal/paths"
+	"github.com/mudassarm30/kube-ai/internal/selfdocs"
 	"github.com/mudassarm30/kube-ai/internal/ui"
 )
 
@@ -75,6 +77,13 @@ var PlanSchema = map[string]any{
 	"required":             []string{"explanation", "question", "steps"},
 	"additionalProperties": false,
 }
+
+// Version is kube's version (set by main); it stamps the self-knowledge bundle.
+var Version = "dev"
+
+// howRe: questions asking how to do something or what something is. They get an
+// answer (with the commands to use), not a plan that runs.
+var howRe = regexp.MustCompile(`(?i)^\s*(how\s+(do|can|should|would|to)\b|what\s+(is|are|does|do)\b|explain\b|tell me (about|how)\b|where (is|are|does|do)\b|can (i|you) (tell|explain))`)
 
 var installRe = regexp.MustCompile(`(?i)^\s*(install|add|get|setup|set up)\s+([a-z0-9-]+(@v?[0-9][0-9.]*)?)\s*$`)
 
@@ -127,6 +136,10 @@ func Run(prompt string, opt Options) error {
 	}
 	for _, n := range needs {
 		if err := ensureTool(model, n, opt); err != nil {
+			think.Done("")
+			if errors.Is(err, ErrExplained) {
+				return nil
+			}
 			return fmt.Errorf("%s: %w", n.Name, err)
 		}
 	}
@@ -156,7 +169,12 @@ func Run(prompt string, opt Options) error {
 	// 4. plan
 	sh := osshell.Detect()
 	system := systemPrompt(lf, sh, needs, budget)
+	explain := howRe.MatchString(prompt)
 	user := userPrompt(prompt, hits, budget, clusterContext(lf))
+	if explain {
+		user += "\n\nThis asks how to do something or what something is. Answer it in \"explanation\": 2 to 5 sentences, " +
+			"with the exact commands to use in backticks, taken from the knowledge above. Return no steps: nothing is run."
+	}
 	if model.Remote() {
 		user = Redact(user)
 	}
@@ -172,6 +190,10 @@ func Run(prompt string, opt Options) error {
 	plan, err := parsePlan(reply)
 	if err != nil {
 		return fmt.Errorf("the model's plan was not valid JSON (%v); raw reply:\n%s", err, reply)
+	}
+	if explain {
+		think.Done("")
+		return explainAnswer(plan, lf)
 	}
 	plan = dropLearnedInstalls(plan, lf)
 	plan, unresolved := checkAndRepair(ctx, model, plan, prompt, system, lf, indexes, think)
@@ -195,6 +217,15 @@ func names(ns []Need) string {
 // Indexes loads the OKF index of every learned tool, building any that is missing.
 func Indexes(lf *lock.File) []*okfindex.Index {
 	var out []*okfindex.Index
+	if changed, err := selfdocs.Ensure(Version); err == nil {
+		ix, ok := okfindex.Load(selfdocs.Folder)
+		if changed || !ok {
+			ix, _ = install.IndexBundle(selfdocs.Folder)
+		}
+		if ix != nil {
+			out = append(out, ix)
+		}
+	}
 	for _, t := range lf.Sorted() {
 		if t.Bundle == "" {
 			continue
@@ -267,6 +298,15 @@ func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
 	where := ""
 	if ctxName := currentContext(); ctxName != "" {
 		where = " on " + ctxName
+	}
+
+	// Things no plan can fix (Docker missing, a program not installed) are explained, not run.
+	if problems := Preflight(plan, r.lf); len(problems) > 0 && !opt.DryRun {
+		for _, pr := range problems {
+			ui.Info("%s %s", ui.Amber("●"), pr.Message)
+		}
+		ui.Detail("plan not run: %s", planCommands(plan))
+		return nil
 	}
 
 	// A question (every step only reads) runs straight away: no plan, no confirmation.
@@ -343,7 +383,28 @@ func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
 			break
 		}
 	}
-	if failed && attempt == 0 && worst != RiskRead {
+	last := results[len(results)-1]
+	if failed {
+		switch class := ClassifyFailure(last.output); class {
+		case FailMissing, FailNotRunning:
+			if problems := Preflight(plan, r.lf); len(problems) > 0 {
+				for _, pr := range problems {
+					ui.Info("%s %s", ui.Amber("●"), pr.Message)
+				}
+				return nil
+			}
+			if class == FailNotRunning {
+				ui.Info("%s %s", ui.Amber("●"), "Docker is installed but not running. Start Docker Desktop (or the docker service) and ask again.")
+				return nil
+			}
+		case FailPlan:
+		default:
+			// a permission, network or unknown failure: explain it, don't rewrite the plan
+			answer(model, prompt, results, failed)
+			return nil
+		}
+	}
+	if failed && attempt == 0 && worst != RiskRead && ClassifyFailure(last.output) == FailPlan {
 		// a change failed: read the error with the docs, fix the plan once, and offer it
 		if fixed, ok := r.repairAfterFailure(plan, results); ok {
 			ui.Info("%s %s", ui.Amber("●"), "That failed; kube checked the docs and fixed the plan:")
@@ -505,6 +566,32 @@ func learnDecode(reply string, v any) error {
 	return json.Unmarshal([]byte(s), v)
 }
 
+var backtickRe = regexp.MustCompile("`([^`\n]+)`")
+
+// explainAnswer prints the brain's answer to a how-to question, checking every
+// command it mentions against the learned --help pages.
+func explainAnswer(p *Plan, lf *lock.File) error {
+	text := strings.TrimSpace(p.Explanation)
+	var cmds []string
+	for _, m := range backtickRe.FindAllStringSubmatch(text, -1) {
+		cmds = append(cmds, m[1])
+	}
+	for _, s := range p.Steps { // a brain that planned anyway: show its commands as suggestions
+		if !strings.Contains(text, s.Command) {
+			cmds = append(cmds, s.Command)
+			text += "\n  " + ui.Bold(strings.Split(s.Command, "\n")[0])
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	ui.Info("%s %s", ui.Green("●"), text)
+	for _, is := range check.Commands(cmds, lf) {
+		ui.Info("  %s %s", ui.Amber("!"), ui.Amber(fmt.Sprintf("`%s` %s according to its own --help", is.Command, is.Problem)))
+	}
+	return nil
+}
+
 func noModel(prompt string, hits []okfindex.Hit, lf *lock.File) error {
 	if len(hits) > 0 {
 		ui.Info("kube has no brain yet, so here is what it knows about that:")
@@ -553,6 +640,15 @@ func systemPrompt(lf *lock.File, sh osshell.Shell, needs []Need, b llm.Budget) s
 	cheat := ""
 	if needed["kubectl"] {
 		cheat = kubectlCheatSheet
+	}
+	if needed["kube"] {
+		if cs, err := bundle.LoadAll([]string{selfdocs.Folder}); err == nil {
+			for _, c := range cs {
+				if c.Type == "Agent" {
+					overviews = append(overviews, strings.TrimSpace(c.Body))
+				}
+			}
+		}
 	}
 	return fmt.Sprintf(`You are kube, an assistant inside a terminal that operates Kubernetes. Turn the user's request into a short plan of shell commands.
 

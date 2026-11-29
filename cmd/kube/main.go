@@ -51,6 +51,7 @@ Usage:
   kube model key                    store an API key for a provider (input hidden)
   kube model stop                   stop the built-in brain's background server
   kube init                         create ~/.kube-ai and adopt tools already on PATH
+  kube trust [add|remove <host>]    hosts kube may download tools from (beyond its built-in list)
   kube verbose on|off               show every detail, or just the status line (default)
   kube version
 
@@ -112,6 +113,7 @@ func run(argv []string) error {
 	if cfg, err := config.Load(); err == nil && cfg.Verbose {
 		ui.Verbose = true
 	}
+	agent.Version = version
 	if len(args) == 0 {
 		return shell()
 	}
@@ -147,6 +149,8 @@ func run(argv []string) error {
 		return nil
 	case "tools":
 		return tools()
+	case "trust":
+		return trustCmd(args[1:])
 	case "verbose":
 		cfg, err := config.Load()
 		if err != nil {
@@ -395,4 +399,45 @@ func clip(s string, n int) string {
 		cut = cut[:i]
 	}
 	return cut + "…"
+}
+
+func trustCmd(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if len(args) >= 2 {
+		host := strings.ToLower(strings.TrimSpace(args[1]))
+		host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+		host = strings.SplitN(host, "/", 2)[0]
+		if host == "" || strings.ContainsAny(host, " *") {
+			return fmt.Errorf("give an exact host name, e.g. kube trust add download.docker.com")
+		}
+		var keep []string
+		for _, h := range cfg.TrustedHosts {
+			if h != host {
+				keep = append(keep, h)
+			}
+		}
+		switch args[0] {
+		case "add":
+			keep = append(keep, host)
+			ui.Success("kube may now download tools from %s %s", ui.Bold(host), ui.Dim("(still https only, with a published checksum, and you confirm each install)"))
+		case "remove", "rm":
+			ui.Success("%s removed", host)
+		default:
+			return fmt.Errorf("usage: kube trust add|remove <host>")
+		}
+		cfg.TrustedHosts = keep
+		return cfg.Save()
+	}
+	ui.Info("%s", ui.Dim("kube downloads tools only over https, from these hosts, with a published checksum:"))
+	for _, h := range install.TrustedHosts {
+		ui.Info("  %s %s", h, ui.Dim("(built in)"))
+	}
+	for _, h := range cfg.TrustedHosts {
+		ui.Info("  %s %s", h, ui.Dim("(added by you)"))
+	}
+	ui.Info("%s", ui.Dim("Add one: kube trust add <host>   Remove: kube trust remove <host>"))
+	return nil
 }
