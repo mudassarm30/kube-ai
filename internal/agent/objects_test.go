@@ -232,3 +232,51 @@ func TestWholeSentences(t *testing.T) {
 		}
 	}
 }
+
+// The user's own cluster: demopod's container is named "demopod" and runs the image "nginx".
+const userCluster = `{"items":[
+ {"kind":"Pod","metadata":{"name":"demopod","namespace":"default"},
+  "spec":{"containers":[{"name":"demopod","image":"nginx"}]},"status":{"phase":"Running"}},
+ {"kind":"Namespace","metadata":{"name":"default"}},
+ {"kind":"Namespace","metadata":{"name":"demo"}},
+ {"kind":"Namespace","metadata":{"name":"kube-system"}}
+]}`
+
+func TestRestartIsPlannedFromTheClusterNotTheBrain(t *testing.T) {
+	inv, err := parseInventory([]byte(userCluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload := "kubectl exec demopod -n default -- nginx -t\nkubectl exec demopod -n default -- nginx -s reload"
+	recreate := "kubectl get pod demopod -n default -o yaml | kubectl replace --force -f -"
+	for prompt, want := range map[string]string{
+		"please restart the nginx server in the demopod":                                     reload,
+		"restart nginx in demopod":                                                           reload,
+		"restart nginx in the pod demopod":                                                   reload,
+		"nginx server is running in the container demopod, please restart that nginx server": reload,
+		"reload demopod":          reload,
+		"restart the pod demopod": recreate,
+	} {
+		p := inv.RestartPlan(prompt)
+		if p == nil {
+			t.Errorf("%q: no plan", prompt)
+			continue
+		}
+		if got := planCommands(p); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", prompt, got, want)
+		}
+	}
+	for _, prompt := range []string{
+		"how to restart nginx server?", "show me the restart count of demopod", "is demopod restarting?", "restart nginx", // nginx names no container here
+		"copy the file ./nginx.conf to the demopod container at /etc/nginx folder",
+	} {
+		if p := inv.RestartPlan(prompt); p != nil {
+			t.Errorf("%q should go to the brain, got %s", prompt, planCommands(p))
+		}
+	}
+	// the brain's third wrong plan, from the same session
+	sel := &Plan{Steps: []Step{{Command: "kubectl rollout restart --selector=app=nginx -n default", Risk: "change"}}}
+	if got := inv.Fix(sel, "please restart the nginx server in the demopod"); got == nil || planCommands(got) != reload {
+		t.Errorf("selector plan not fixed: %+v", got)
+	}
+}

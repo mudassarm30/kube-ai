@@ -181,6 +181,18 @@ func Run(prompt string, opt Options) error {
 	for _, f := range facts {
 		ui.Detail("cluster: %s", f)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if !explain {
+		// "restart X" where the cluster says what X is: no brain needed, and none to get it wrong
+		if plan := inv.RestartPlan(prompt); plan != nil {
+			ui.Detail("planned from the cluster's facts, without the brain")
+			think.Done("")
+			audit.Write(audit.Entry{Kind: "plan", Prompt: prompt, Note: mustJSON(plan)})
+			r := &runner{model: model, sh: sh, prompt: prompt, system: system, opt: opt, lf: lf, inv: inv, indexes: indexes}
+			return r.execute(plan, nil, 0)
+		}
+	}
 	user := userPrompt(prompt, hits, budget, cluster, facts)
 	if explain {
 		user += "\n\nThis asks how to do something or what something is. Answer it in \"explanation\": 2 to 5 sentences, " +
@@ -189,8 +201,6 @@ func Run(prompt string, opt Options) error {
 	if model.Remote() {
 		user = Redact(user)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 	ui.Detail("planning with %s", model.Name())
 	reply, err := model.Complete(ctx, llm.Request{System: system, User: user, Schema: PlanSchema, MaxTokens: 2048})
 	if err != nil {

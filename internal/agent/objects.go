@@ -422,13 +422,81 @@ var serverReloads = []struct {
 	{regexp.MustCompile(`(?i)haproxy`), "HAProxy", "haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg", "kill -HUP 1"},
 }
 
-var restartPodRe = regexp.MustCompile(`(?i)\b(restart|recreate|bounce|reload)\b.*\b(the\s+)?pod\b(\s+\S+)?\s*$|\b(restart|recreate|bounce)\s+(the\s+)?pod\b`)
+var (
+	restartPodRe = regexp.MustCompile(`(?i)\b(restart|recreate|bounce|reload)\b.*\b(the\s+)?pod\b(\s+\S+)?\s*$|\b(restart|recreate|bounce)\s+(the\s+)?pod\b`)
+	programRe    = regexp.MustCompile(`(?i)\b(nginx|openresty|apache|httpd|haproxy|server|service|process|program|daemon|config|configuration|reload)\b`)
+	restartRe    = regexp.MustCompile(`(?i)\b(restart|reload|bounce|recreate|reboot)\b`)
+	notRestartRe = regexp.MustCompile(`(?i)^\s*(how|why|what|when|where|which|does|did|do|is|are|was|were|should|show|list|get|describe|explain)\b|\b(logs?|history|status|count|times)\b|\?\s*$`)
+)
+
+// named lists the pods and workloads the prompt names: by their own name, or else (for
+// pods) by the name of one of their containers.
+func (inv *Inventory) named(prompt string) []Object {
+	var exact, byContainer []Object
+	seen := map[string]bool{}
+	for _, w := range promptWordRe.FindAllString(prompt, -1) {
+		for _, o := range inv.Objects {
+			key := o.Kind + "/" + o.Namespace + "/" + o.Name
+			if o.Kind == "Namespace" || seen[key] {
+				continue
+			}
+			if strings.EqualFold(o.Name, w) {
+				exact = append(exact, o)
+				seen[key] = true
+				continue
+			}
+			if o.Kind != "Pod" || o.Namespace == "kube-system" {
+				continue
+			}
+			for _, c := range o.Containers {
+				if strings.EqualFold(strings.SplitN(c, " ", 2)[0], w) {
+					byContainer = append(byContainer, o)
+					seen[key] = true
+					break
+				}
+			}
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return byContainer
+}
+
+// RestartPlan plans "restart X" from the cluster's facts alone, when X is exactly one
+// pod or workload: a small brain gets this wrong in a new way each time, and the right
+// plan follows from what X is. It returns nil when the prompt is not that request.
+func (inv *Inventory) RestartPlan(prompt string) *Plan {
+	if inv == nil || !restartRe.MatchString(prompt) || notRestartRe.MatchString(prompt) {
+		return nil
+	}
+	objs := inv.named(prompt)
+	if len(objs) != 1 {
+		return nil
+	}
+	steps, note := inv.restartObject(objs[0], prompt)
+	return &Plan{Explanation: note, Steps: steps}
+}
+
+// restartObject: how to restart a workload, a pod managed by one, or a bare pod.
+func (inv *Inventory) restartObject(o Object, prompt string) ([]Step, string) {
+	switch o.Kind {
+	case "Deployment", "StatefulSet", "DaemonSet":
+		return []Step{{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(o.Kind), o.Name, o.Namespace),
+			Why: "replaces its pods one by one", Risk: RiskChange}}, fmt.Sprintf("Restarts the pods of %s %s.", o.Kind, o.Name)
+	}
+	if kind, name, ok := strings.Cut(o.Owner, " "); ok && (kind == "Deployment" || kind == "StatefulSet" || kind == "DaemonSet") {
+		return []Step{{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(kind), name, o.Namespace),
+				Why: fmt.Sprintf("%s is managed by %s; restarting it replaces the pod", o.Name, o.Owner), Risk: RiskChange}},
+			fmt.Sprintf("%s is managed by %s, so this restarts %s's pods.", o.Name, o.Owner, name)
+	}
+	return inv.restartBarePod(o, prompt)
+}
 
 // Fix corrects, without the brain, the plans a small model gets wrong most: a
-// `kubectl rollout restart` aimed at a pod, or at a workload named without its kind.
-// A pod managed by a Deployment (or StatefulSet, DaemonSet) restarts through it; the
-// server in a bare pod is reloaded in place (it keeps a config copied into it); any
-// other bare pod is recreated from its own spec. It returns nil when nothing applies.
+// `kubectl rollout` aimed at a pod, at a workload named without its kind, or at
+// nothing (a selector). The step is replaced by the restart that fits what the
+// object really is (see restartObject). It returns nil when nothing applies.
 func (inv *Inventory) Fix(p *Plan, prompt string) *Plan {
 	if inv == nil {
 		return nil
@@ -438,54 +506,38 @@ func (inv *Inventory) Fix(p *Plan, prompt string) *Plan {
 	var notes []string
 	for _, st := range p.Steps {
 		args := check.ShellFields(st.Command)
-		if strings.Contains(st.Command, "\n") || segmentSplit.MatchString(st.Command) || len(args) < 4 ||
-			!strings.HasSuffix(strings.TrimSuffix(args[0], ".exe"), "kubectl") {
+		if strings.Contains(st.Command, "\n") || segmentSplit.MatchString(st.Command) || len(args) < 3 ||
+			!strings.HasSuffix(strings.TrimSuffix(args[0], ".exe"), "kubectl") || args[1] != "rollout" || args[2] != "restart" {
 			out.Steps = append(out.Steps, st)
 			continue
 		}
-		refs := kubectlRefs(args[1:])
 		var target *objRef
-		for i := range refs {
-			if refs[i].rollout {
-				target = &refs[i]
+		for _, r := range kubectlRefs(args[1:]) {
+			if r.rollout {
+				r := r
+				target = &r
 			}
 		}
-		if target == nil || inv.missing(*target) == "" {
+		var obj *Object
+		switch {
+		case target == nil: // `rollout restart --selector=...` or no resource at all
+			if objs := inv.named(prompt); len(objs) == 1 {
+				obj = &objs[0]
+			}
+		case inv.missing(*target) != "":
+			for _, o := range inv.find("", target.name, target.ns) {
+				if o.Kind != "Namespace" {
+					o := o
+					obj = &o
+					break
+				}
+			}
+		}
+		if obj == nil {
 			out.Steps = append(out.Steps, st)
 			continue
 		}
-		var pod *Object
-		for _, o := range inv.find("", target.name, target.ns) {
-			o := o
-			switch o.Kind {
-			case "Deployment", "StatefulSet", "DaemonSet":
-				if target.kind == "" {
-					out.Steps = append(out.Steps, Step{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(o.Kind), o.Name, o.Namespace),
-						Why: "restarts its pods one by one", Risk: RiskChange})
-					notes = append(notes, fmt.Sprintf("Restarts the pods of %s %s.", o.Kind, o.Name))
-					changed = true
-				}
-			case "Pod":
-				pod = &o
-			}
-			if changed {
-				break
-			}
-		}
-		if changed || pod == nil {
-			if !changed {
-				out.Steps = append(out.Steps, st)
-			}
-			continue
-		}
-		if kind, name, ok := strings.Cut(pod.Owner, " "); ok && kind != "Job" && kind != "Node" {
-			out.Steps = append(out.Steps, Step{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(kind), name, pod.Namespace),
-				Why: fmt.Sprintf("%s is managed by %s; restarting it replaces the pod", pod.Name, pod.Owner), Risk: RiskChange})
-			notes = append(notes, fmt.Sprintf("%s is managed by %s, so this restarts %s's pods.", pod.Name, pod.Owner, name))
-			changed = true
-			continue
-		}
-		steps, note := inv.restartBarePod(*pod, prompt)
+		steps, note := inv.restartObject(*obj, prompt)
 		out.Steps = append(out.Steps, steps...)
 		notes = append(notes, note)
 		changed = true
@@ -498,7 +550,8 @@ func (inv *Inventory) Fix(p *Plan, prompt string) *Plan {
 }
 
 func (inv *Inventory) restartBarePod(pod Object, prompt string) ([]Step, string) {
-	if !restartPodRe.MatchString(prompt) {
+	// the program in it (nginx, ...) is reloaded in place unless the pod itself was asked for
+	if programRe.MatchString(prompt) || !restartPodRe.MatchString(prompt) {
 		for _, c := range pod.Containers {
 			cname := strings.SplitN(c, " ", 2)[0]
 			for _, r := range serverReloads {
@@ -519,7 +572,7 @@ func (inv *Inventory) restartBarePod(pod Object, prompt string) ([]Step, string)
 		}
 	}
 	return []Step{{
-			Command: fmt.Sprintf("kubectl get pod %s -n %s -o yaml | kubectl replace --force -f -", pod.Name, pod.Namespace),
-			Why:     "deletes the pod and creates it again from its own spec", Risk: RiskDestructive,
-		}}, fmt.Sprintf("%s is a bare pod (no Deployment), so it is restarted by deleting it and creating it again from its own spec. Files changed inside its containers are lost.", pod.Name)
+		Command: fmt.Sprintf("kubectl get pod %s -n %s -o yaml | kubectl replace --force -f -", pod.Name, pod.Namespace),
+		Why:     "deletes the pod and creates it again from its own spec", Risk: RiskDestructive,
+	}}, fmt.Sprintf("%s is a bare pod (no Deployment), so it is restarted by deleting it and creating it again from its own spec. Files changed inside its containers are lost.", pod.Name)
 }
