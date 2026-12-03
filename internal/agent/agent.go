@@ -215,6 +215,11 @@ func Run(prompt string, opt Options) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	if IsManifestRequest(prompt) {
+		// "write a deployment yaml for ...": files, checked by kube and the API server
+		r := &runner{model: model, sh: sh, prompt: prompt, system: system, opt: opt, lf: lf, inv: inv, indexes: indexes}
+		return r.writeManifests(ctx, think, cluster, reachable, hits, budget, facts)
+	}
 	if !explain {
 		// "restart X" where the cluster says what X is: no brain needed, and none to get it wrong
 		if plan := inv.RestartPlan(prompt); plan != nil {

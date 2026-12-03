@@ -78,6 +78,15 @@ concepts`).
   `● The version of kubectl you have is v1.37.3.`
   When you asked to see something ("show me all pods", "list my contexts"), the output itself is shown above the
   answer.
+- **YAML files** ("write a deployment yaml for nginx with 3 replicas and a service on port 80", "generate a
+  configmap yaml named app-config with LOG_LEVEL=debug", "add a readiness probe to web.yaml") are written as files.
+  kube writes them with current API versions, matching labels and selectors, resource requests and limits, probes
+  and pinned image tags, then checks them: the YAML parses, every object is complete, each selector matches its
+  pods, each Service reaches a pod template, and every kind you asked for is there. With a cluster, the API server
+  checks them too (`kubectl apply --dry-run=server`, nothing is changed). What fails goes back to the brain to fix
+  (up to two rounds). New files are shown with line numbers, a file you named is shown as a diff, and nothing is
+  written until you say yes (overwriting needs an explicit `y`). Files go only under the current directory. When
+  the cluster accepted them, kube then offers to apply them, as a normal plan.
 - **Changes** are shown as a plan first and need your yes. They then run behind the status line
   (`✻ Running 1/2… kubectl create deployment …`) and end the same way, with what happened.
 - **Interactive commands** (`exec -it`, `logs -f`, `--watch`, `edit`, `port-forward`) run attached to your terminal.
