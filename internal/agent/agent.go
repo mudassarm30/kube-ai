@@ -170,7 +170,18 @@ func Run(prompt string, opt Options) error {
 	sh := osshell.Detect()
 	system := systemPrompt(lf, sh, needs, budget)
 	explain := howRe.MatchString(prompt)
-	user := userPrompt(prompt, hits, budget, clusterContext(lf))
+	cluster, reachable := clusterContext(lf)
+	var inv *Inventory
+	if reachable {
+		think.Status("looking up what the request names on the cluster")
+		inv = loadInventory()
+		tm.mark("read the cluster's pods, workloads and namespaces")
+	}
+	facts := inv.Facts(prompt)
+	for _, f := range facts {
+		ui.Detail("cluster: %s", f)
+	}
+	user := userPrompt(prompt, hits, budget, cluster, facts)
 	if explain {
 		user += "\n\nThis asks how to do something or what something is. Answer it in \"explanation\": 2 to 5 sentences, " +
 			"with the exact commands to use in backticks, taken from the knowledge above. Return no steps: nothing is run."
@@ -196,10 +207,10 @@ func Run(prompt string, opt Options) error {
 		return explainAnswer(plan, lf)
 	}
 	plan = dropLearnedInstalls(plan, lf)
-	plan, unresolved := checkAndRepair(ctx, model, plan, prompt, system, lf, indexes, think)
+	plan, unresolved := checkAndRepair(ctx, model, plan, prompt, system, lf, inv, indexes, think)
 	think.Done("")
 	audit.Write(audit.Entry{Kind: "plan", Prompt: prompt, Note: mustJSON(plan)})
-	r := &runner{model: model, sh: sh, prompt: prompt, system: system, opt: opt, lf: lf, indexes: indexes}
+	r := &runner{model: model, sh: sh, prompt: prompt, system: system, opt: opt, lf: lf, inv: inv, indexes: indexes}
 	return r.execute(plan, unresolved, 0)
 }
 
@@ -272,6 +283,7 @@ type runner struct {
 	system       string
 	opt          Options
 	lf           *lock.File
+	inv          *Inventory // the cluster's objects; nil when it could not be read
 	indexes      []*okfindex.Index
 }
 
@@ -331,7 +343,7 @@ func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
 			}
 		}
 		for _, is := range unresolved {
-			ui.Info("  %s %s", ui.Amber("!"), ui.Amber(fmt.Sprintf("`%s` %s according to its own --help", is.Command, is.Problem)))
+			ui.Info("  %s %s", ui.Amber("!"), ui.Amber(issueLine(is)))
 		}
 		ui.Info("")
 	}
@@ -587,7 +599,7 @@ func explainAnswer(p *Plan, lf *lock.File) error {
 	}
 	ui.Info("%s %s", ui.Green("●"), text)
 	for _, is := range check.Commands(cmds, lf) {
-		ui.Info("  %s %s", ui.Amber("!"), ui.Amber(fmt.Sprintf("`%s` %s according to its own --help", is.Command, is.Problem)))
+		ui.Info("  %s %s", ui.Amber("!"), ui.Amber(issueLine(is)))
 	}
 	return nil
 }
@@ -687,10 +699,22 @@ const kubectlCheatSheet = `Everyday kubectl commands (prefer these when they fit
 - create a deployment:                    kubectl create deployment <name> --image=<image> --replicas=<n>
 - expose a deployment:                    kubectl expose deployment <name> --port=<port>
 - scale:                                  kubectl scale deployment <name> --replicas=<n>
+- restart a Deployment's pods:            kubectl rollout restart deployment/<name> -n <ns>   (Deployments, StatefulSets and DaemonSets only, never a bare pod)
+- run a command inside a pod's container: kubectl exec <pod> -n <ns> [-c <container>] -- <command>   (use sh -c '<cmd>' for pipes or several commands)
+- reload nginx inside a pod (e.g. after a config change): kubectl exec <pod> -n <ns> -- nginx -t   then   kubectl exec <pod> -n <ns> -- nginx -s reload
+- copy a file into a pod:                 kubectl cp <local file> <ns>/<pod>:<full destination file path>   (e.g. ./nginx.conf default/web:/etc/nginx/nginx.conf)
 - resource usage (needs metrics-server):  kubectl top pods -A
 `
 
-func userPrompt(prompt string, hits []okfindex.Hit, b llm.Budget, cluster string) string {
+// issueLine prints a checker finding for the user.
+func issueLine(is Issue) string {
+	if is.Tool == clusterTool {
+		return fmt.Sprintf("`%s` %s", is.Command, is.Problem)
+	}
+	return fmt.Sprintf("`%s` %s according to its own --help", is.Command, is.Problem)
+}
+
+func userPrompt(prompt string, hits []okfindex.Hit, b llm.Budget, cluster string, facts []string) string {
 	var s strings.Builder
 	s.WriteString("Relevant knowledge (from the installed tools' OKF bundles):\n\n")
 	for _, h := range hits {
@@ -700,17 +724,25 @@ func userPrompt(prompt string, hits []okfindex.Hit, b llm.Budget, cluster string
 	if cluster != "" {
 		fmt.Fprintf(&s, "Current cluster: %s\n\n", cluster)
 	}
+	if len(facts) > 0 {
+		s.WriteString("What the request names, as the cluster has it right now (use these exact names and namespaces; do not invent others):\n")
+		for _, f := range facts {
+			fmt.Fprintf(&s, "- %s\n", f)
+		}
+		s.WriteString("\n")
+	}
 	fmt.Fprintf(&s, "User request: %s", prompt)
 	return s.String()
 }
 
-func clusterContext(lf *lock.File) string {
+// clusterContext names the current context and server version, and says whether the cluster answered.
+func clusterContext(lf *lock.File) (string, bool) {
 	if _, ok := lf.Tools["kubectl"]; !ok {
-		return ""
+		return "", false
 	}
 	name := currentContext()
 	if name == "" {
-		return "no kubeconfig context is set"
+		return "no kubeconfig context is set", false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -721,7 +753,7 @@ func clusterContext(lf *lock.File) string {
 			server = m[1]
 		}
 	}
-	return fmt.Sprintf("context %s, server %s", name, server)
+	return fmt.Sprintf("context %s, server %s", name, server), server != "unreachable"
 }
 
 func currentContext() string {

@@ -43,8 +43,8 @@ const maxRepairs = 2
 // subcommand or flag the tool does not have, asks the brain to fix it with the
 // tool's own help page and the matching docs in front of it. Each fix becomes a lesson.
 func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt, system string,
-	lf *lock.File, indexes []*okfindex.Index, think *ui.Task) (*Plan, []Issue) {
-	issues := Validate(plan, lf)
+	lf *lock.File, inv *Inventory, indexes []*okfindex.Index, think *ui.Task) (*Plan, []Issue) {
+	issues := append(Validate(plan, lf), inv.Check(plan)...)
 	if len(issues) == 0 {
 		return plan, nil
 	}
@@ -53,17 +53,24 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 		for _, is := range issues {
 			ui.Detail("checker: %s", is)
 		}
-		think.Status("checking the plan against %s's docs", issues[0].Tool)
+		if issues[0].Tool == clusterTool {
+			think.Status("checking the plan against the cluster")
+		} else {
+			think.Status("checking the plan against %s's docs", issues[0].Tool)
+		}
 		fixed, err := askForFix(ctx, model, system, prompt, plan, issueText(issues), issueKnowledge(issues, prompt, indexes))
 		if err != nil {
 			ui.Detail("repair failed: %v", err)
 			break
 		}
 		plan = dropLearnedInstalls(fixed, lf)
-		issues = Validate(plan, lf)
+		issues = append(Validate(plan, lf), inv.Check(plan)...)
 	}
 	if len(issues) == 0 {
 		for _, is := range original {
+			if is.Tool == clusterTool {
+				continue // about this cluster's objects, not the tool: not a lesson
+			}
 			record(lf, is.Tool, lessons.Lesson{
 				Title: fmt.Sprintf("%s %s", is.Command, is.Problem),
 				Asked: prompt,
@@ -90,6 +97,10 @@ func Validate(p *Plan, lf *lock.File) []Issue {
 func issueText(issues []Issue) string {
 	var b strings.Builder
 	for _, is := range issues {
+		if is.Tool == clusterTool {
+			fmt.Fprintf(&b, "- step %d: `%s` %s. What the cluster has: %s\n", is.Step, is.Command, is.Problem, is.Valid)
+			continue
+		}
 		fmt.Fprintf(&b, "- %s\n", is)
 	}
 	return b.String()
@@ -157,7 +168,7 @@ func (r *runner) repairAfterFailure(plan *Plan, results []ran) (*Plan, bool) {
 		return nil, false
 	}
 	fixed = dropLearnedInstalls(fixed, r.lf)
-	if issues := Validate(fixed, r.lf); len(issues) > 0 {
+	if issues := append(Validate(fixed, r.lf), r.inv.Check(fixed)...); len(issues) > 0 {
 		ui.Detail("the fixed plan still fails the checker: %s", issues[0])
 		return nil, false
 	}

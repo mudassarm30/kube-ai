@@ -44,6 +44,10 @@ One static binary for Linux, macOS and Windows (amd64 and arm64), with no runtim
    - `skills/`: task procedures the model writes from the two folders above, each citing the concepts it used.
      Ids the model invents are dropped.
 4. **Plan.** The plan is grounded in the bundles for exactly the installed versions, and it is shown before anything runs.
+   It is also grounded in the cluster: kube looks up the pods, workloads and namespaces the prompt names
+   (`demopod` is a bare Pod in `default` with an `nginx` container), so "restart nginx in demopod" becomes
+   `kubectl exec demopod -- nginx -s reload`, not a rollout of a Deployment that doesn't exist. A plan that names
+   a namespace, pod or workload the cluster doesn't have is sent back to be fixed before it is shown.
 5. **Check and confirm.** kube rates each step's risk itself; the model can raise a rating but never lower it.
    Changes need `y`; deletes, drains and resets need the word `yes`.
 6. **Run, then summarize.** kube stops at the first failed step. Every prompt, plan and command goes to

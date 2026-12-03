@@ -47,7 +47,7 @@ func TestCheckerRepairsAPlanAndRecordsALesson(t *testing.T) {
 	}}
 	brain := &scripted{replies: []Plan{good}}
 	think := ui.Start("Thinking")
-	fixed, unresolved := checkAndRepair(context.Background(), brain, bad, "create a cluster with 3 nodes", "system", lf, nil, think)
+	fixed, unresolved := checkAndRepair(context.Background(), brain, bad, "create a cluster with 3 nodes", "system", lf, nil, nil, think)
 	think.Done("")
 
 	if len(unresolved) != 0 || planCommands(fixed) != planCommands(&good) {

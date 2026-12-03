@@ -1,0 +1,178 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/mudassarm30/kube-ai/internal/lock"
+	"github.com/mudassarm30/kube-ai/internal/ui"
+)
+
+// A minikube cluster with a bare pod "demopod" running nginx, a Deployment "web",
+// and the usual namespaces: the setup from a real session where kube kept
+// restarting Deployments and namespaces that do not exist.
+const demoCluster = `{"items":[
+ {"kind":"Pod","metadata":{"name":"demopod","namespace":"default"},
+  "spec":{"containers":[{"name":"nginx","image":"nginx:1.27"}]},"status":{"phase":"Running"}},
+ {"kind":"Pod","metadata":{"name":"web-7d4b9c8f6d-x2k9p","namespace":"default",
+  "ownerReferences":[{"kind":"ReplicaSet","name":"web-7d4b9c8f6d"}]},
+  "spec":{"containers":[{"name":"app","image":"httpd:2.4"}]},"status":{"phase":"Running"}},
+ {"kind":"Pod","metadata":{"name":"coredns-1","namespace":"kube-system"},
+  "spec":{"containers":[{"name":"coredns","image":"coredns:1.11"}]},"status":{"phase":"Running"}},
+ {"kind":"Deployment","metadata":{"name":"web","namespace":"default"},"spec":{"replicas":2}},
+ {"kind":"Namespace","metadata":{"name":"default"}},
+ {"kind":"Namespace","metadata":{"name":"kube-system"}}
+]}`
+
+func demoInventory(t *testing.T) *Inventory {
+	t.Helper()
+	inv, err := parseInventory([]byte(demoCluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+func TestFactsNameTheBarePod(t *testing.T) {
+	inv := demoInventory(t)
+	facts := strings.Join(inv.Facts("restart nginx in demopod"), "\n")
+	for _, want := range []string{
+		`"demopod" is a Pod in namespace default`,
+		"nginx (image nginx:1.27)",
+		"cannot restart it",
+		"kubectl exec demopod -n default -- <command>",
+		"The namespaces on the cluster are: default, kube-system.",
+	} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("facts lack %q:\n%s", want, facts)
+		}
+	}
+	if strings.Count(facts, `"demopod" is a Pod`) != 1 {
+		t.Errorf("demopod described more than once:\n%s", facts)
+	}
+	web := strings.Join(inv.Facts("restart web"), "\n")
+	if !strings.Contains(web, "kubectl rollout restart deployment/web -n default") {
+		t.Errorf("deployment fact missing:\n%s", web)
+	}
+	pod := strings.Join(inv.Facts("logs of web-7d4b9c8f6d-x2k9p"), "\n")
+	if !strings.Contains(pod, "managed by Deployment web") {
+		t.Errorf("owner not resolved to the Deployment:\n%s", pod)
+	}
+	if f := inv.Facts("show me all pods"); len(f) != 0 {
+		t.Errorf("no object named, yet facts: %v", f)
+	}
+	var none *Inventory
+	if none.Facts("restart demopod") != nil || none.Check(&Plan{Steps: []Step{{Command: "kubectl get pods -n x"}}}) != nil {
+		t.Error("a nil inventory (cluster unreachable) must add nothing")
+	}
+}
+
+func TestCheckCatchesObjectsTheClusterDoesNotHave(t *testing.T) {
+	inv := demoInventory(t)
+	bad := []string{
+		"kubectl rollout restart deployment/nginx -n demopod", // the namespace and the deployment
+		"kubectl rollout restart deployment/nginx",
+		"kubectl rollout restart deployment web -n demopod",
+		"kubectl exec nginx -- nginx -s reload",
+		"kubectl cp ./nginx.conf demo:/etc/nginx/nginx.conf",
+		"kubectl scale deploy/api --replicas=3",
+	}
+	for _, c := range bad {
+		if is := inv.Check(&Plan{Steps: []Step{{Command: c}}}); len(is) == 0 {
+			t.Errorf("not caught: %s", c)
+		}
+	}
+	is := inv.Check(&Plan{Steps: []Step{{Command: "kubectl rollout restart deployment/nginx -n demopod"}}})
+	if len(is) == 0 || !strings.Contains(is[0].Problem, `"demopod" is a Pod in namespace default`) {
+		t.Errorf("the finding should say what demopod really is: %v", is)
+	}
+	good := []string{
+		"kubectl exec demopod -- nginx -t",
+		"kubectl exec demopod -n default -c nginx -- nginx -s reload",
+		"kubectl exec -it demopod -- sh -c 'nginx -t && nginx -s reload'",
+		"kubectl cp ./nginx.conf demopod:/etc/nginx/nginx.conf",
+		"kubectl cp ./nginx.conf default/demopod:/etc/nginx/nginx.conf",
+		"kubectl rollout restart deployment/web",
+		"kubectl logs pod/demopod --tail=50",
+		"kubectl get pods -A",
+		"kubectl get pods -n kube-system",
+		"kubectl create namespace demo && kubectl get pods -n demo",
+	}
+	for _, c := range good {
+		if is := inv.Check(&Plan{Steps: []Step{{Command: c}}}); len(is) != 0 {
+			t.Errorf("false alarm on %s: %v", c, is)
+		}
+	}
+	// a name an earlier step creates is not checked
+	created := &Plan{Steps: []Step{
+		{Command: "kubectl create deployment api --image=nginx"},
+		{Command: "kubectl scale deployment/api --replicas=3"},
+	}}
+	if is := inv.Check(created); len(is) != 0 {
+		t.Errorf("flagged a deployment the plan creates: %v", is)
+	}
+	// ...but a name an earlier step only uses still is: copying nginx.conf creates no deployment "nginx"
+	copied := &Plan{Steps: []Step{
+		{Command: "kubectl cp ./nginx.conf demopod:/etc/nginx/nginx.conf"},
+		{Command: "kubectl rollout restart deployment/nginx"},
+	}}
+	if is := inv.Check(copied); len(is) != 1 || is[0].Step != 2 {
+		t.Errorf("want step 2 flagged, got %v", is)
+	}
+}
+
+// The session's own failure: "restart nginx in demopod" was planned as a rollout
+// restart in a namespace called demopod. The checker must send it back with the
+// facts, accept the exec plan, and not record a lesson about this cluster's names.
+func TestRepairTurnsRolloutIntoExec(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KUBE_AI_HOME", home)
+	inv := demoInventory(t)
+	lf := &lock.File{Tools: map[string]lock.Tool{}}
+	bad := &Plan{Explanation: "x", Steps: []Step{{Command: "kubectl rollout restart deployment/nginx -n demopod", Risk: "change"}}}
+	good := Plan{Explanation: "Checks the nginx config in demopod and reloads nginx.", Steps: []Step{
+		{Command: "kubectl exec demopod -n default -- nginx -t", Risk: "read"},
+		{Command: "kubectl exec demopod -n default -- nginx -s reload", Risk: "change"},
+	}}
+	brain := &scripted{replies: []Plan{good}}
+	think := ui.Start("Thinking")
+	fixed, unresolved := checkAndRepair(context.Background(), brain, bad, "restart nginx in demopod", "system", lf, inv, nil, think)
+	think.Done("")
+	if len(unresolved) != 0 || planCommands(fixed) != planCommands(&good) {
+		t.Fatalf("repair not accepted: unresolved=%v plan=%s", unresolved, planCommands(fixed))
+	}
+	for _, want := range []string{`namespace "demopod"`, `"demopod" is a Pod in namespace default`, "kubectl exec demopod"} {
+		if !strings.Contains(brain.asked[0], want) {
+			t.Errorf("the brain was not told %q:\n%s", want, brain.asked[0])
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "bundles", "_lessons")); err == nil {
+		t.Error("a lesson was recorded about this cluster's object names")
+	}
+}
+
+func TestLoadInventoryAsksKubectl(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as a fake kubectl")
+	}
+	t.Setenv("KUBE_AI_HOME", t.TempDir())
+	bin := t.TempDir()
+	argsFile := filepath.Join(bin, "args")
+	script := "#!/bin/sh\necho \"$@\" > " + argsFile + "\ncat <<'JSON'\n" + demoCluster + "\nJSON\n"
+	if err := os.WriteFile(filepath.Join(bin, "kubectl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	inv := loadInventory()
+	if inv == nil || len(inv.find("Pod", "demopod", "default")) != 1 {
+		t.Fatalf("inventory not read: %+v", inv)
+	}
+	args, _ := os.ReadFile(argsFile)
+	if !strings.Contains(string(args), "get pods,deployments,statefulsets,daemonsets,namespaces -A -o json") {
+		t.Errorf("unexpected kubectl call: %s", args)
+	}
+}

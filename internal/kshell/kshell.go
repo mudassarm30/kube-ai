@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -46,7 +47,12 @@ func environ() expand.Environ {
 }
 
 // execMiddleware routes `kube` to this binary and fills in missing coreutils.
-func execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
+// At the interactive prompt, a command that is not found also gets a hint on how to ask kube.
+func execMiddleware(interactive bool) func(interp.ExecHandlerFunc) interp.ExecHandlerFunc {
+	return func(next interp.ExecHandlerFunc) interp.ExecHandlerFunc { return execWith(next, interactive) }
+}
+
+func execWith(next interp.ExecHandlerFunc, interactive bool) interp.ExecHandlerFunc {
 	return func(ctx context.Context, args []string) error {
 		hc := interp.HandlerCtx(ctx)
 		if args[0] == "kube" {
@@ -60,7 +66,14 @@ func execMiddleware(next interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 				return fn(hc, args[1:])
 			}
 		}
-		return next(ctx, args)
+		err := next(ctx, args)
+		if interactive && !strings.ContainsAny(args[0], `/\`) {
+			if _, lookErr := interp.LookPathDir(hc.Dir, hc.Env, args[0]); lookErr != nil {
+				// probably English typed at the prompt: show how to ask kube
+				fmt.Fprintf(hc.Stderr, "To ask kube, put kube first: kube %s\n", strconv.Quote(strings.Join(args, " ")))
+			}
+		}
+		return err
 	}
 }
 
@@ -69,7 +82,7 @@ func newRunner(stdin io.Reader, stdout, stderr io.Writer, interactive bool) (*in
 		interp.Interactive(interactive),
 		interp.Env(environ()),
 		interp.StdIO(stdin, stdout, stderr),
-		interp.ExecHandlers(execMiddleware),
+		interp.ExecHandlers(execMiddleware(interactive)),
 	)
 }
 
