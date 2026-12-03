@@ -47,8 +47,11 @@ Usage:
   kube model                        which brain answers prompts (built-in or a provider)
   kube model list                   the built-in brain's model tiers and what is installed
   kube model pull [small|medium|large]  download a brain tier (large: 4.7 GB, the best plans)
-  kube model use local|anthropic|openai|none [--model M] [--base-url URL] [--key-env VAR]
-  kube model key                    store an API key for a provider (input hidden)
+  kube model use anthropic --model haiku|sonnet|opus
+  kube model use openai|gemini|groq|openrouter|deepseek|mistral|xai|together|ollama|lmstudio --model M
+  kube model use openai --base-url URL --model M    any other OpenAI-compatible API
+  kube model use auto|none                          the built-in brain, or no brain
+  kube model key                                    store the API key for the provider in use
   kube model stop                   stop the built-in brain's background server
   kube init                         create ~/.kube-ai and adopt tools already on PATH
   kube trust [add|remove <host>]    hosts kube may download tools from (beyond its built-in list)
@@ -345,17 +348,33 @@ func modelCmd(args []string, flags map[string]string) error {
 			return fmt.Errorf("usage: kube model use local|anthropic|openai|none [--model M] [--base-url URL] [--key-env VAR]")
 		}
 		p := args[1]
+		chosen := strings.ToLower(p)
 		if p == "auto" || p == "builtin" || p == "brain" {
 			p = config.ProviderAuto
 		}
+		baseURL, keyEnv := flags["base-url"], flags["key-env"]
+		preset, isPreset := llm.Presets[strings.ToLower(p)]
+		if isPreset { // openai, gemini, groq, ollama, ...: an OpenAI-compatible API at a known address
+			if baseURL == "" {
+				baseURL = preset.BaseURL
+			}
+			if keyEnv == "" {
+				keyEnv = preset.KeyEnv
+			}
+			if flags["model"] == "" {
+				return fmt.Errorf("--model is required, e.g. kube model use %s --model %s", strings.ToLower(p), preset.Example)
+			}
+			p = config.ProviderOpenAI
+		}
 		if p != config.ProviderAuto && p != config.ProviderLocal && p != config.ProviderNone && p != config.ProviderAnthropic && p != config.ProviderOpenAI {
-			return fmt.Errorf("unknown provider %q", p)
+			return fmt.Errorf("unknown provider %q (built in: auto, anthropic, none; OpenAI-compatible: %s, or openai --base-url URL)",
+				p, strings.Join(llm.PresetNames(), ", "))
 		}
 		model := flags["model"]
 		if p == config.ProviderAnthropic {
 			model = llm.ResolveAnthropicModel(model) // haiku, sonnet, opus
 		}
-		cfg.Model = config.Model{Provider: p, Model: model, BaseURL: flags["base-url"], KeyEnv: flags["key-env"]}
+		cfg.Model = config.Model{Provider: p, Model: model, BaseURL: baseURL, KeyEnv: keyEnv}
 		if p == config.ProviderAnthropic && cfg.Model.KeyEnv == "" {
 			cfg.Model.KeyEnv = "ANTHROPIC_API_KEY"
 		}
@@ -370,22 +389,35 @@ func modelCmd(args []string, flags map[string]string) error {
 				ui.Info("the built-in brain is not installed yet: run `kube model pull`")
 			}
 		}
-		ui.Info("model set to %s", map[bool]string{true: "auto (built-in brain)", false: p}[p == ""])
-		if p == config.ProviderAnthropic && cfg.APIKey() == "" {
-			ui.Info("now give it a key: export ANTHROPIC_API_KEY=..., or run `kube model key`")
+		if chosen == "auto" || chosen == "builtin" || chosen == "brain" {
+			chosen = "auto (built-in brain)"
+		}
+		ui.Info("brain set to %s", chosen)
+		if p == config.ProviderOpenAI || p == config.ProviderAnthropic {
+			ui.Info("model:  %s", cfg.Model.Model)
+			if cfg.Model.BaseURL != "" {
+				ui.Info("at:     %s", cfg.Model.BaseURL)
+			}
+		}
+		if (p == config.ProviderAnthropic || cfg.Model.KeyEnv != "") && cfg.APIKey() == "" {
+			ui.Info("now give it a key: export %s=..., or run `kube model key`", cfg.Model.KeyEnv)
 		}
 		return nil
 	case "key":
-		fmt.Print("API key (hidden): ")
+		if cfg.KeyName() == "" {
+			return errors.New("choose a provider first, e.g. kube model use anthropic --model haiku")
+		}
+		fmt.Printf("API key for %s (hidden): ", cfg.KeyName())
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Println()
 		if err != nil {
 			return err
 		}
-		if err := config.SaveAPIKey(string(b)); err != nil {
+		f, err := cfg.SaveAPIKey(string(b))
+		if err != nil {
 			return err
 		}
-		ui.Info("stored in %s (readable only by you)", paths.Secrets())
+		ui.Info("stored in %s (readable only by you; sent only to %s)", f, cfg.KeyName())
 		return nil
 	}
 	return fmt.Errorf("unknown model command %q", args[0])

@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -109,12 +110,16 @@ var unsupportedSchemaKeys = map[string]bool{
 	"minimum": true, "maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true, "multipleOf": true,
 }
 
-// APISchema returns a copy of a schema that the API accepts: unsupported keywords are
-// removed and every object gets additionalProperties: false.
+// APISchema returns a copy of a schema that hosted structured outputs accept (Anthropic's,
+// and the strict modes of OpenAI-compatible providers): unsupported keywords are removed,
+// and every object gets additionalProperties: false and lists all its properties as required.
 func APISchema(schema map[string]any) map[string]any {
 	out, _ := apiSchema(schema).(map[string]any)
 	return out
 }
+
+// StrictSchema is APISchema, named for the OpenAI-compatible strict mode.
+func StrictSchema(schema map[string]any) map[string]any { return APISchema(schema) }
 
 func apiSchema(v any) any {
 	switch t := v.(type) {
@@ -138,6 +143,14 @@ func apiSchema(v any) any {
 		}
 		if out["type"] == "object" {
 			out["additionalProperties"] = false
+			if props, ok := out["properties"].(map[string]any); ok { // strict modes want every property required
+				req := make([]string, 0, len(props))
+				for name := range props {
+					req = append(req, name)
+				}
+				sort.Strings(req)
+				out["required"] = req
+			}
 		}
 		return out
 	case []any:

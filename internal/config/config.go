@@ -4,6 +4,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"strings"
 
@@ -57,8 +58,33 @@ func (c *Config) Save() error {
 	return os.WriteFile(paths.ConfigFile(), b, 0o600)
 }
 
-// APIKey resolves the key: the configured env var, KUBE_AI_API_KEY, then the
-// credentials file (mode 0600). An OS keychain backend is planned.
+// KeyName names the provider a stored key belongs to: "anthropic", or the host of an
+// OpenAI-compatible endpoint (api.groq.com, ...). Keys are stored per provider, so a key
+// is only ever sent to the provider it was saved for. "" means no key applies.
+func (c *Config) KeyName() string {
+	switch c.Model.Provider {
+	case ProviderAnthropic:
+		return "anthropic"
+	case ProviderOpenAI:
+		u, err := url.Parse(c.Model.BaseURL)
+		if err != nil || u.Hostname() == "" {
+			return ""
+		}
+		return strings.ToLower(u.Hostname())
+	}
+	return ""
+}
+
+// KeyFile is where the current provider's key is stored (mode 0600).
+func (c *Config) KeyFile() string {
+	if n := c.KeyName(); n != "" {
+		return paths.Secrets() + "-" + n
+	}
+	return ""
+}
+
+// APIKey resolves the key: the configured env var, KUBE_AI_API_KEY, then the key stored
+// for this provider. An OS keychain backend is planned.
 func (c *Config) APIKey() string {
 	for _, name := range []string{c.Model.KeyEnv, "KUBE_AI_API_KEY"} {
 		if name != "" {
@@ -67,16 +93,31 @@ func (c *Config) APIKey() string {
 			}
 		}
 	}
-	b, err := os.ReadFile(paths.Secrets())
-	if err != nil {
-		return ""
+	files := []string{c.KeyFile()}
+	if c.Model.Provider == ProviderAnthropic {
+		files = append(files, paths.Secrets()) // stored by kube 0.1.6 and earlier, which only kept one key
 	}
-	return strings.TrimSpace(string(b))
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		if b, err := os.ReadFile(f); err == nil {
+			if k := strings.TrimSpace(string(b)); k != "" {
+				return k
+			}
+		}
+	}
+	return ""
 }
 
-func SaveAPIKey(key string) error {
-	if err := paths.Ensure(); err != nil {
-		return err
+// SaveAPIKey stores the key for the current provider.
+func (c *Config) SaveAPIKey(key string) (string, error) {
+	f := c.KeyFile()
+	if f == "" {
+		return "", errors.New("choose a provider first, e.g. kube model use anthropic --model haiku")
 	}
-	return os.WriteFile(paths.Secrets(), []byte(strings.TrimSpace(key)+"\n"), 0o600)
+	if err := paths.Ensure(); err != nil {
+		return "", err
+	}
+	return f, os.WriteFile(f, []byte(strings.TrimSpace(key)+"\n"), 0o600)
 }

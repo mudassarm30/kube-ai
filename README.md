@@ -104,10 +104,23 @@ kube model                 # which brain answers
 kube model pull [medium|large]   # download (or upgrade) the brain
 kube model use anthropic   # use a hosted model instead (your key: kube model key)
 kube model use anthropic --model haiku   # Claude Haiku 5.5: fast and cheap (also: sonnet, opus)
-kube model use openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
+kube model use groq --model llama-3.3-70b-versatile   # any OpenAI-compatible provider (see below)
+kube model use openai --base-url https://my-llm.example/v1 --model my-model
 kube model use auto        # back to the built-in brain
 kube model stop            # stop the brain's background server
 ```
+
+**Any provider.** Besides Anthropic, kube speaks the OpenAI-compatible chat API, with presets for `openai`, `gemini`,
+`groq`, `openrouter`, `deepseek`, `mistral`, `xai`, `together`, `ollama` and `lmstudio`; any other compatible
+endpoint works with `--base-url`. Providers differ in what they accept, so kube starts with the strictest request
+(a JSON schema the reply must match) and, when a provider rejects a feature, steps down: JSON mode with the schema in
+the prompt, then the schema in the prompt alone; it also drops `temperature` for models that reject it, uses
+`max_completion_tokens` where `max_tokens` is refused, and stays under a provider's output cap. What works is
+remembered for the rest of the run.
+
+Keys are stored per provider (`kube model key` stores the key for the provider in use, in a file only you can
+read), so a key is only ever sent to the provider it was saved for. Environment variables also work:
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, and so on.
 
 kube starts the brain on `127.0.0.1` when a prompt needs it and leaves it running, so the next prompt is fast.
 
