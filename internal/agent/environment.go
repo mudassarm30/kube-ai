@@ -196,7 +196,7 @@ var failRes = []struct {
 	{FailNotRunning, regexp.MustCompile(`(?i)cannot connect to the docker daemon|docker daemon is not running|error during connect|is the docker daemon running|docker_engine|dockerDesktopLinuxEngine`)},
 	{FailPermission, regexp.MustCompile(`(?i)permission denied|access is denied|forbidden|unauthorized|requires root|must be run as root`)},
 	{FailUnreachable, regexp.MustCompile(`(?i)connection refused|connection to the server .* was refused|actively refused|unable to connect to the server|no such host|i/o timeout|context deadline exceeded|couldn't get current server api group list`)},
-	{FailPlan, regexp.MustCompile(`(?i)unknown flag|unknown shorthand flag|unknown command|invalid argument|invalid value|error: unknown|is not a valid|required flag|accepts \d+ arg|error parsing|error validating|unrecognized`)},
+	{FailPlan, regexp.MustCompile(`(?i)unknown flag|unknown shorthand flag|unknown command|doesn't have a resource type|invalid argument|invalid value|error: unknown|is not a valid|required flag|accepts \d+ arg|error parsing|error validating|unrecognized`)},
 }
 
 // ClassifyFailure says what kind of failure a command's output describes.

@@ -278,6 +278,7 @@ var segmentSplit = regexp.MustCompile(`\|\||&&|[|;]`)
 
 type objRef struct {
 	kind, name, ns string
+	rollout        bool // the target of kubectl rollout
 }
 
 // kubectlRefs lists the namespace and the objects a kubectl command line names.
@@ -333,7 +334,15 @@ func kubectlRefs(args []string) []objRef {
 	switch pos[0] {
 	case "rollout":
 		if len(pos) > 2 {
-			typed(pos[2:])
+			n := len(refs)
+			if _, isKind := kindAliases[strings.ToLower(pos[2])]; strings.Contains(pos[2], "/") || (isKind && len(pos) > 3) {
+				typed(pos[2:])
+			} else {
+				refs = append(refs, objRef{name: pos[2], ns: ns}) // a name with no kind: kubectl rejects it
+			}
+			for i := n; i < len(refs); i++ {
+				refs[i].rollout = true
+			}
 		}
 	case "scale":
 		typed(pos[1:])
@@ -362,6 +371,25 @@ func kubectlRefs(args []string) []objRef {
 
 // missing says what is wrong with a reference, or "" if the cluster has it.
 func (inv *Inventory) missing(r objRef) string {
+	if r.rollout {
+		found := inv.find(r.kind, r.name, r.ns)
+		if r.kind == "" || r.kind == "Pod" {
+			for _, o := range found {
+				switch o.Kind {
+				case "Pod":
+					return fmt.Sprintf("cannot work: kubectl rollout restarts Deployments, StatefulSets and DaemonSets, never a pod; %q is a Pod", o.Name)
+				case "Deployment", "StatefulSet", "DaemonSet":
+					return fmt.Sprintf("cannot work: kubectl rollout needs the kind before the name: %s/%s", strings.ToLower(o.Kind), o.Name)
+				}
+			}
+		}
+		if len(found) > 0 {
+			return ""
+		}
+		if r.kind == "" {
+			r.kind = "workload"
+		}
+	}
 	if len(inv.find(r.kind, r.name, r.ns)) > 0 {
 		return ""
 	}
@@ -379,4 +407,119 @@ func (inv *Inventory) missing(r objRef) string {
 		}
 	}
 	return what
+}
+
+// serverReloads: how to restart the server program in a container without restarting
+// the pod, by the container's name or image. A reload keeps changes made inside the
+// container (a copied config file); recreating the pod would lose them.
+var serverReloads = []struct {
+	match       *regexp.Regexp
+	name        string
+	check, load string
+}{
+	{regexp.MustCompile(`(?i)nginx|openresty`), "nginx", "nginx -t", "nginx -s reload"},
+	{regexp.MustCompile(`(?i)httpd|apache`), "Apache httpd", "apachectl -t", "apachectl -k graceful"},
+	{regexp.MustCompile(`(?i)haproxy`), "HAProxy", "haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg", "kill -HUP 1"},
+}
+
+var restartPodRe = regexp.MustCompile(`(?i)\b(restart|recreate|bounce|reload)\b.*\b(the\s+)?pod\b(\s+\S+)?\s*$|\b(restart|recreate|bounce)\s+(the\s+)?pod\b`)
+
+// Fix corrects, without the brain, the plans a small model gets wrong most: a
+// `kubectl rollout restart` aimed at a pod, or at a workload named without its kind.
+// A pod managed by a Deployment (or StatefulSet, DaemonSet) restarts through it; the
+// server in a bare pod is reloaded in place (it keeps a config copied into it); any
+// other bare pod is recreated from its own spec. It returns nil when nothing applies.
+func (inv *Inventory) Fix(p *Plan, prompt string) *Plan {
+	if inv == nil {
+		return nil
+	}
+	changed := false
+	out := &Plan{Explanation: p.Explanation, Question: p.Question}
+	var notes []string
+	for _, st := range p.Steps {
+		args := check.ShellFields(st.Command)
+		if strings.Contains(st.Command, "\n") || segmentSplit.MatchString(st.Command) || len(args) < 4 ||
+			!strings.HasSuffix(strings.TrimSuffix(args[0], ".exe"), "kubectl") {
+			out.Steps = append(out.Steps, st)
+			continue
+		}
+		refs := kubectlRefs(args[1:])
+		var target *objRef
+		for i := range refs {
+			if refs[i].rollout {
+				target = &refs[i]
+			}
+		}
+		if target == nil || inv.missing(*target) == "" {
+			out.Steps = append(out.Steps, st)
+			continue
+		}
+		var pod *Object
+		for _, o := range inv.find("", target.name, target.ns) {
+			o := o
+			switch o.Kind {
+			case "Deployment", "StatefulSet", "DaemonSet":
+				if target.kind == "" {
+					out.Steps = append(out.Steps, Step{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(o.Kind), o.Name, o.Namespace),
+						Why: "restarts its pods one by one", Risk: RiskChange})
+					notes = append(notes, fmt.Sprintf("Restarts the pods of %s %s.", o.Kind, o.Name))
+					changed = true
+				}
+			case "Pod":
+				pod = &o
+			}
+			if changed {
+				break
+			}
+		}
+		if changed || pod == nil {
+			if !changed {
+				out.Steps = append(out.Steps, st)
+			}
+			continue
+		}
+		if kind, name, ok := strings.Cut(pod.Owner, " "); ok && kind != "Job" && kind != "Node" {
+			out.Steps = append(out.Steps, Step{Command: fmt.Sprintf("kubectl rollout restart %s/%s -n %s", strings.ToLower(kind), name, pod.Namespace),
+				Why: fmt.Sprintf("%s is managed by %s; restarting it replaces the pod", pod.Name, pod.Owner), Risk: RiskChange})
+			notes = append(notes, fmt.Sprintf("%s is managed by %s, so this restarts %s's pods.", pod.Name, pod.Owner, name))
+			changed = true
+			continue
+		}
+		steps, note := inv.restartBarePod(*pod, prompt)
+		out.Steps = append(out.Steps, steps...)
+		notes = append(notes, note)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	out.Explanation = strings.Join(notes, " ")
+	return out
+}
+
+func (inv *Inventory) restartBarePod(pod Object, prompt string) ([]Step, string) {
+	if !restartPodRe.MatchString(prompt) {
+		for _, c := range pod.Containers {
+			cname := strings.SplitN(c, " ", 2)[0]
+			for _, r := range serverReloads {
+				if !r.match.MatchString(c) {
+					continue
+				}
+				dashC := ""
+				if len(pod.Containers) > 1 {
+					dashC = " -c " + cname
+				}
+				exec := fmt.Sprintf("kubectl exec %s -n %s%s -- ", pod.Name, pod.Namespace, dashC)
+				return []Step{
+						{Command: exec + r.check, Why: "checks the " + r.name + " configuration first", Risk: RiskRead},
+						{Command: exec + r.load, Why: "reloads " + r.name + " with its current configuration", Risk: RiskChange},
+					}, fmt.Sprintf("%s is a bare pod (no Deployment), so kubectl cannot restart it; this checks %s's configuration and reloads %s inside the %s container, keeping any files you changed in it.",
+						pod.Name, r.name, r.name, cname)
+			}
+		}
+	}
+	return []Step{{
+			Command: fmt.Sprintf("kubectl get pod %s -n %s -o yaml | kubectl replace --force -f -", pod.Name, pod.Namespace),
+			Why:     "deletes the pod and creates it again from its own spec", Risk: RiskDestructive,
+		}}, fmt.Sprintf("%s is a bare pod (no Deployment), so it is restarted by deleting it and creating it again from its own spec. Files changed inside its containers are lost.", pod.Name)
 }

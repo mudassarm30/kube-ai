@@ -44,6 +44,10 @@ const maxRepairs = 2
 // tool's own help page and the matching docs in front of it. Each fix becomes a lesson.
 func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt, system string,
 	lf *lock.File, inv *Inventory, indexes []*okfindex.Index, think *ui.Task) (*Plan, []Issue) {
+	if fixed := inv.Fix(plan, prompt); fixed != nil {
+		ui.Detail("kube corrected the plan itself: %s", fixed.Explanation)
+		plan = fixed
+	}
 	issues := append(Validate(plan, lf), inv.Check(plan)...)
 	if len(issues) == 0 {
 		return plan, nil
@@ -64,6 +68,9 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 			break
 		}
 		plan = dropLearnedInstalls(fixed, lf)
+		if f := inv.Fix(plan, prompt); f != nil {
+			plan = f
+		}
 		issues = append(Validate(plan, lf), inv.Check(plan)...)
 	}
 	if len(issues) == 0 {

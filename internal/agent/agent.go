@@ -412,7 +412,7 @@ func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
 		case FailPlan:
 		default:
 			// a permission, network or unknown failure: explain it, don't rewrite the plan
-			answer(model, prompt, results, failed)
+			answer(model, prompt, results, failed, r.inv.Facts(prompt))
 			return nil
 		}
 	}
@@ -426,7 +426,7 @@ func (r *runner) execute(plan *Plan, unresolved []Issue, attempt int) error {
 			return nil
 		}
 	}
-	answer(model, prompt, results, failed)
+	answer(model, prompt, results, failed, r.inv.Facts(prompt))
 	if !failed && attempt > 0 && r.failedBefore != nil {
 		r.recordRuntimeLesson(plan)
 	}
@@ -446,7 +446,7 @@ var answerSchema = map[string]any{
 }
 
 // answer reads what ran and tells the user the result in a sentence or two.
-func answer(model llm.Provider, prompt string, results []ran, failed bool) {
+func answer(model llm.Provider, prompt string, results []ran, failed bool, facts []string) {
 	var transcript strings.Builder
 	for _, r := range results {
 		out := denoise(r.output)
@@ -455,16 +455,21 @@ func answer(model llm.Provider, prompt string, results []ran, failed bool) {
 		}
 		fmt.Fprintf(&transcript, "$ %s\nexit code %d\noutput:\n%s\n\n", r.step.Command, r.code, strings.TrimSpace(out))
 	}
+	clusterFacts := ""
+	if len(facts) > 0 {
+		clusterFacts = "What the cluster has (the only names you may use in a suggestion):\n- " + strings.Join(facts, "\n- ") + "\n\n"
+	}
 	user := fmt.Sprintf(`Question: %s
 
 Results of the commands kube ran:
 
 %s
-Reply with JSON:
+%sReply with JSON:
 - "answer": 1 to 3 short sentences that answer the question using only these results. Name the actual values you
   see in them (versions, names, counts, states, the reason for an error). If a command failed, explain what the
   failure means for the question. You may end with one suggested next step written as: kube "<request>".
-- "show_output": true if the question asks to list, show or see something that the results contain; otherwise false.`, prompt, transcript.String())
+  Never invent names of pods, deployments or namespaces.
+- "show_output": true if the question asks to list, show or see something that the results contain; otherwise false.`, prompt, transcript.String(), clusterFacts)
 	if model.Remote() {
 		user = Redact(user)
 	}
@@ -485,6 +490,7 @@ Reply with JSON:
 	if err == nil {
 		err = learnDecode(reply, &a)
 	}
+	a.Answer = wholeSentences(a.Answer)
 	if err == nil && !grounded(a.Answer, transcript.String()+" "+prompt) {
 		err = errors.New("the answer named values that are not in the output")
 	}
@@ -546,6 +552,25 @@ func grounded(answer, evidence string) bool {
 		}
 	}
 	return true
+}
+
+// wholeSentences drops a sentence the model was cut off in the middle of.
+func wholeSentences(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s[len(s)-1:], ".!?)") ||
+		(strings.HasSuffix(s, "`") && strings.Count(s, "`")%2 == 0) {
+		return s
+	}
+	cut := -1
+	for _, end := range []string{". ", "! ", "? ", ".\n"} {
+		if i := strings.LastIndex(s, end); i > cut {
+			cut = i
+		}
+	}
+	if cut > 0 {
+		return s[:cut+1]
+	}
+	return s
 }
 
 // showRe: requests whose answer is the output itself.

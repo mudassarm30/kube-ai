@@ -176,3 +176,59 @@ func TestLoadInventoryAsksKubectl(t *testing.T) {
 		t.Errorf("unexpected kubectl call: %s", args)
 	}
 }
+
+// From a real session: the brain planned `kubectl rollout restart demopod -n default`
+// for "please restart the nginx server in the demopod". kube must fix that itself.
+func TestFixRolloutOfABarePod(t *testing.T) {
+	inv := demoInventory(t)
+	bad := &Plan{Explanation: "x", Steps: []Step{{Command: "kubectl rollout restart demopod -n default", Risk: "change"}}}
+	if is := inv.Check(bad); len(is) == 0 || !strings.Contains(is[0].Problem, "never a pod") {
+		t.Fatalf("not caught: %v", is)
+	}
+	cases := []struct{ prompt, cmd, want string }{
+		{"please restart the nginx server in the demopod", "kubectl rollout restart demopod -n default",
+			"kubectl exec demopod -n default -- nginx -t\nkubectl exec demopod -n default -- nginx -s reload"},
+		{"restart nginx in demopod", "kubectl rollout restart pod/demopod",
+			"kubectl exec demopod -n default -- nginx -t\nkubectl exec demopod -n default -- nginx -s reload"},
+		{"restart the pod demopod", "kubectl rollout restart pod demopod",
+			"kubectl get pod demopod -n default -o yaml | kubectl replace --force -f -"},
+		{"restart web", "kubectl rollout restart web", "kubectl rollout restart deployment/web -n default"},
+		{"restart web-7d4b9c8f6d-x2k9p", "kubectl rollout restart web-7d4b9c8f6d-x2k9p",
+			"kubectl rollout restart deployment/web -n default"},
+	}
+	for _, c := range cases {
+		got := inv.Fix(&Plan{Steps: []Step{{Command: c.cmd, Risk: "change"}}}, c.prompt)
+		if got == nil {
+			t.Errorf("%q: not fixed", c.cmd)
+			continue
+		}
+		if planCommands(got) != c.want {
+			t.Errorf("%q for %q:\n got %s\nwant %s", c.cmd, c.prompt, planCommands(got), c.want)
+		}
+		if is := inv.Check(got); len(is) != 0 {
+			t.Errorf("the fixed plan fails the check: %v", is)
+		}
+	}
+	recreate := inv.Fix(&Plan{Steps: []Step{{Command: "kubectl rollout restart pod demopod"}}}, "restart the pod demopod")
+	if Classify(recreate.Steps[0].Command, recreate.Steps[0].Risk) != RiskDestructive || !strings.Contains(recreate.Explanation, "lost") {
+		t.Errorf("recreating a bare pod must be destructive and say what is lost: %+v", recreate)
+	}
+	for _, ok := range []string{"kubectl rollout restart deployment/web", "kubectl exec demopod -- nginx -s reload", "kubectl get pods"} {
+		if inv.Fix(&Plan{Steps: []Step{{Command: ok}}}, "x") != nil {
+			t.Errorf("changed a correct plan: %s", ok)
+		}
+	}
+}
+
+func TestWholeSentences(t *testing.T) {
+	for in, want := range map[string]string{
+		"It failed. If the nginx pod is a `":    "It failed.",
+		"It runs nginx 1.27 and":                "It runs nginx 1.27 and",
+		"Done.":                                 "Done.",
+		"kubectl rollout status deployment/web": "kubectl rollout status deployment/web",
+	} {
+		if got := wholeSentences(in); got != want {
+			t.Errorf("wholeSentences(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
