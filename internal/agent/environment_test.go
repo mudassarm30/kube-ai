@@ -30,10 +30,10 @@ func TestPreflightExplainsMissingDocker(t *testing.T) {
 func TestClassifyFailure(t *testing.T) {
 	for out, want := range map[string]string{
 		`ERROR: failed to create cluster: failed to get docker info: exec: "docker": executable file not found in %PATH%`: FailMissing,
-		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?":             FailNotRunning,
-		"The connection to the server localhost:8080 was refused - did you specify the right host or port?":              FailUnreachable,
-		"Error: unknown flag: --nodes":                                                                                  FailPlan,
-		`Error from server (Forbidden): pods is forbidden: User "dev" cannot list resource "pods"`:                      FailPermission,
+		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?":               FailNotRunning,
+		"The connection to the server localhost:8080 was refused - did you specify the right host or port?":               FailUnreachable,
+		"Error: unknown flag: --nodes": FailPlan,
+		`Error from server (Forbidden): pods is forbidden: User "dev" cannot list resource "pods"`: FailPermission,
 	} {
 		if got := ClassifyFailure(out); got != want {
 			t.Errorf("ClassifyFailure(%q) = %s, want %s", out, got, want)

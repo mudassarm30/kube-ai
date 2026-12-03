@@ -94,11 +94,14 @@ checksum-verified). It contains:
 - the runtime: llama.cpp's `llama-server`, pinned to release `b12835`, for each OS and CPU;
 - **small** (the default): Qwen2.5-Coder 1.5B Instruct, Q4_K_M, 1.0 GB;
 - **medium**: Qwen2.5-Coder 3B Instruct, 2.0 GB, which writes better plans;
+- **large**: Qwen2.5-Coder 7B Instruct, 4.7 GB, stronger on open-ended tasks. It needs about 8 GB of free memory
+  and is 4-6x slower than small on a CPU (30-75 s per plan on 4 cores). kube uses the best tier you have
+  downloaded; `kube model use local --model small` picks one;
 - **embed**: bge-small-en v1.5, 37 MB, for semantic search over bundles.
 
 ```
 kube model                 # which brain answers
-kube model pull [medium]   # download (or upgrade) the brain
+kube model pull [medium|large]   # download (or upgrade) the brain
 kube model use anthropic   # use a hosted model instead (your key: kube model key)
 kube model use openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
 kube model use auto        # back to the built-in brain

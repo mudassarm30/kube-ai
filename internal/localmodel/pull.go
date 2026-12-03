@@ -83,12 +83,8 @@ func HasBrain() (string, bool) {
 	if ServerBinary() == "" {
 		return "", false
 	}
-	for _, m := range Models {
-		if m.Tier != "embed" && Installed(m) {
-			return m.Tier, true
-		}
-	}
-	return "", false
+	t := BestInstalled()
+	return t, t != ""
 }
 
 // Pull downloads the runtime (once) and the model of a tier, verifying both.

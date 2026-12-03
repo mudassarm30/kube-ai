@@ -33,25 +33,20 @@ func (s Server) BaseURL() string { return fmt.Sprintf("http://127.0.0.1:%d/v1", 
 
 func stateFile(kind string) string { return filepath.Join(paths.Models(), "server-"+kind+".json") }
 
-var ErrNotPulled = errors.New("the local model is not downloaded yet: run `kube model pull` (or `kube model pull medium`)")
+var ErrNotPulled = errors.New("the local model is not downloaded yet: run `kube model pull` (or `kube model pull large`)")
 
 // EnsureChat returns the running chat server for a tier, starting it if needed.
 // An empty tier means the best tier that is installed.
 func EnsureChat(tier string) (Server, error) {
 	if tier == "" {
-		for _, t := range []string{"medium", "small"} {
-			if m, _ := Find(t); Installed(m) {
-				tier = t
-				break
-			}
-		}
+		tier = BestInstalled()
 		if tier == "" {
 			tier = "small"
 		}
 	}
 	m, ok := Find(tier)
 	if !ok || m.Tier == "embed" {
-		return Server{}, fmt.Errorf("unknown chat tier %q (small, medium)", tier)
+		return Server{}, fmt.Errorf("unknown chat tier %q (small, medium, large)", tier)
 	}
 	return ensure("chat", m)
 }

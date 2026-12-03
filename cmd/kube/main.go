@@ -46,7 +46,7 @@ Usage:
   kube bundle list                  list bundles on disk
   kube model                        which brain answers prompts (built-in or a provider)
   kube model list                   the built-in brain's model tiers and what is installed
-  kube model pull [small|medium]    download a brain tier (installers already include one)
+  kube model pull [small|medium|large]  download a brain tier (large: 4.7 GB, the best plans)
   kube model use local|anthropic|openai|none [--model M] [--base-url URL] [--key-env VAR]
   kube model key                    store an API key for a provider (input hidden)
   kube model stop                   stop the built-in brain's background server

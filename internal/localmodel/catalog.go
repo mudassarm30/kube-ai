@@ -51,9 +51,25 @@ var Models = []Model{
 	{Tier: "medium", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", File: "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
 		SHA256: "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7", Size: 2104932800, Context: 8192,
 		Note: "better plans; needs about 4 GB of free memory"},
+	{Tier: "large", Repo: "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", File: "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+		SHA256: "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c", Size: 4683073536, Context: 16384,
+		Note: "7B; stronger on open-ended tasks; needs about 8 GB of free memory and is 4-6x slower than small on a CPU"},
 	{Tier: "embed", Repo: "CompendiumLabs/bge-small-en-v1.5-gguf", File: "bge-small-en-v1.5-q8_0.gguf",
 		SHA256: "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514", Size: 36806944, Context: 512,
 		Note: "semantic search over bundles (37 MB); pulled with any chat tier"},
+}
+
+// ChatTiers are the chat tiers, best first.
+var ChatTiers = []string{"large", "medium", "small"}
+
+// BestInstalled is the best chat tier that is downloaded, or "".
+func BestInstalled() string {
+	for _, t := range ChatTiers {
+		if m, ok := Find(t); ok && Installed(m) {
+			return t
+		}
+	}
+	return ""
 }
 
 func Find(tier string) (Model, bool) {

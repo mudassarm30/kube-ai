@@ -43,8 +43,9 @@ type Provider interface {
 var ErrNoModel = errors.New("no model configured")
 
 var (
-	SmallBudget = Budget{Concepts: 4, CharsPerConcept: 1500, ToolOverviews: false, Summarize: false}
-	LargeBudget = Budget{Concepts: 10, CharsPerConcept: 6000, ToolOverviews: true, Summarize: true}
+	SmallBudget  = Budget{Concepts: 4, CharsPerConcept: 1500, ToolOverviews: false, Summarize: false}
+	MediumBudget = Budget{Concepts: 6, CharsPerConcept: 3000, ToolOverviews: true, Summarize: false}
+	LargeBudget  = Budget{Concepts: 10, CharsPerConcept: 6000, ToolOverviews: true, Summarize: true}
 )
 
 func New(c *config.Config) (Provider, error) {

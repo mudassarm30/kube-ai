@@ -14,13 +14,7 @@ func newLocal(tier string) (Provider, error) {
 		return nil, localmodel.ErrNotPulled
 	}
 	if tier == "" {
-		tier, _ = localmodel.HasBrain()
-		for _, t := range []string{"medium", "small"} {
-			if m, _ := localmodel.Find(t); localmodel.Installed(m) {
-				tier = t
-				break
-			}
-		}
+		tier = localmodel.BestInstalled()
 	}
 	m, _ := localmodel.Find(tier)
 	return &localProvider{tier: tier, model: m.File}, nil
@@ -35,7 +29,15 @@ type localProvider struct {
 
 func (p *localProvider) Name() string   { return "built-in " + p.tier + " brain" }
 func (p *localProvider) Remote() bool   { return false }
-func (p *localProvider) Budget() Budget { return SmallBudget }
+func (p *localProvider) Budget() Budget { return budgetFor(p.tier) }
+
+// budgetFor: the 7B large tier reads more knowledge (it has a 16k context); the others stay brief.
+func budgetFor(tier string) Budget {
+	if tier == "large" {
+		return MediumBudget
+	}
+	return SmallBudget
+}
 
 func (p *localProvider) Complete(ctx context.Context, r Request) (string, error) {
 	p.once.Do(func() {
@@ -45,11 +47,19 @@ func (p *localProvider) Complete(ctx context.Context, r Request) (string, error)
 			return
 		}
 		p.inner = newOpenAI(srv.BaseURL(), "", srv.Model)
-		p.inner.budget = SmallBudget
+		p.inner.budget = budgetFor(p.tier)
 		p.inner.extra = map[string]any{"cache_prompt": true} // reuse the KV cache for the shared system-prompt prefix
 	})
 	if p.err != nil {
 		return "", p.err
 	}
 	return p.inner.Complete(ctx, r)
+}
+
+// NewOpenAIForTest is for evaluation harnesses only.
+func NewOpenAIForTest(baseURL, model, tier string) Provider {
+	p := newOpenAI(baseURL, "", model)
+	p.budget = budgetFor(tier)
+	p.extra = map[string]any{"cache_prompt": true}
+	return p
 }

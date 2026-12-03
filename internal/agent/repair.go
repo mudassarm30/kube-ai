@@ -21,6 +21,16 @@ import (
 
 var kubeInstallRe = regexp.MustCompile(`^\s*kube\s+install\s+([a-z0-9-]+)`)
 
+var pagerRe = regexp.MustCompile(`\s*\|\s*(less|more)(\s+-\w+)*\s*$`)
+
+// dropPagers removes a trailing "| less" or "| more": kube captures output, and a pager would wait forever.
+func dropPagers(p *Plan) *Plan {
+	for i := range p.Steps {
+		p.Steps[i].Command = pagerRe.ReplaceAllString(p.Steps[i].Command, "")
+	}
+	return p
+}
+
 // dropLearnedInstalls removes "kube install X" steps for tools kube has already learned.
 func dropLearnedInstalls(p *Plan, lf *lock.File) *Plan {
 	var keep []Step
@@ -34,7 +44,7 @@ func dropLearnedInstalls(p *Plan, lf *lock.File) *Plan {
 		keep = append(keep, s)
 	}
 	p.Steps = keep
-	return p
+	return dropPagers(p)
 }
 
 const maxRepairs = 2

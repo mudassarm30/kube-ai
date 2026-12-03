@@ -78,3 +78,12 @@ func TestLearnedInstallsAreDropped(t *testing.T) {
 		t.Fatalf("got %v", p.Steps)
 	}
 }
+
+func TestPagersAreDropped(t *testing.T) {
+	p := dropLearnedInstalls(&Plan{Steps: []Step{{Command: "kubectl exec demopod -- cat /etc/nginx/nginx.conf | less"},
+		{Command: "kubectl get pods -A | more -R"}, {Command: "kubectl get pods | grep less"}}}, &lock.File{})
+	want := "kubectl exec demopod -- cat /etc/nginx/nginx.conf\nkubectl get pods -A\nkubectl get pods | grep less"
+	if planCommands(p) != want {
+		t.Fatalf("got %q", planCommands(p))
+	}
+}

@@ -711,6 +711,8 @@ Rules:
 - If the request is ambiguous or unsafe without more detail, return no steps and one question.
 - risk is "read" (changes nothing), "change", or "destructive" (deletes, drains, resets, overwrites).
 - Keep the plan short: the fewest commands that do the job.
+- Do only what was asked: no extra checks, status, logs or describe steps unless the request asks for them.
+- Every command must finish on its own: never --watch, -f/--follow, less, more or other pagers, unless the request asks to watch or follow.
 - explanation: one short sentence saying what the commands will do, e.g. "Creates an nginx Deployment with 3 replicas and a Service on port 80." Never describe the user or the request.
 - Do not copy image names, versions or digests from documentation examples unless the user asked for them.
 - Make sure the plan does everything the request asks for (counts, names, ports, replicas).
