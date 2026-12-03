@@ -55,8 +55,11 @@ func (p *anthropicProvider) Complete(ctx context.Context, r Request) (string, er
 	if err != nil {
 		return "", err
 	}
-	if msg.StopReason == anthropic.BetaStopReasonRefusal {
+	switch msg.StopReason {
+	case anthropic.BetaStopReasonRefusal:
 		return "", errors.New("the model declined this request")
+	case anthropic.BetaStopReasonMaxTokens:
+		return "", errors.New("the model's reply was cut off (it reached the token limit)")
 	}
 	var b strings.Builder
 	for _, block := range msg.Content {
@@ -68,17 +71,16 @@ func (p *anthropicProvider) Complete(ctx context.Context, r Request) (string, er
 }
 
 func (p *anthropicProvider) params(r Request) anthropic.BetaMessageNewParams {
-	maxTokens := int64(r.MaxTokens)
-	if maxTokens == 0 {
-		maxTokens = 16000
-	}
+	// The model thinks before it answers, and thinking counts against max_tokens: the small
+	// limits kube sets for the local brain would cut a hosted model off. Only what is used is billed.
+	maxTokens := max(int64(r.MaxTokens), 16000)
 	effort := anthropic.BetaOutputConfigEffortMedium
 	if r.Fast {
 		effort = anthropic.BetaOutputConfigEffortLow
 	}
 	out := anthropic.BetaOutputConfigParam{Effort: effort}
 	if r.Schema != nil {
-		out.Format = anthropic.BetaJSONOutputFormatParam{Schema: r.Schema}
+		out.Format = anthropic.BetaJSONOutputFormatParam{Schema: APISchema(r.Schema)}
 	}
 	params := anthropic.BetaMessageNewParams{
 		Model:     p.model,
@@ -96,4 +98,61 @@ func (p *anthropicProvider) params(r Request) anthropic.BetaMessageNewParams {
 		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
 	}
 	return params
+}
+
+// unsupportedSchemaKeys are JSON Schema keywords the API's structured outputs reject.
+// kube's schemas use them to keep the local brain's answers short (its grammar enforces
+// them); for the API they are dropped, and the prompts still ask for brief answers.
+var unsupportedSchemaKeys = map[string]bool{
+	"maxItems": true, "minItems": true, "uniqueItems": true,
+	"maxLength": true, "minLength": true, "pattern": true,
+	"minimum": true, "maximum": true, "exclusiveMinimum": true, "exclusiveMaximum": true, "multipleOf": true,
+}
+
+// APISchema returns a copy of a schema that the API accepts: unsupported keywords are
+// removed and every object gets additionalProperties: false.
+func APISchema(schema map[string]any) map[string]any {
+	out, _ := apiSchema(schema).(map[string]any)
+	return out
+}
+
+func apiSchema(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t)+1)
+		for k, val := range t {
+			if unsupportedSchemaKeys[k] {
+				continue
+			}
+			if k == "properties" { // property names are not keywords
+				props := map[string]any{}
+				if m, ok := val.(map[string]any); ok {
+					for name, p := range m {
+						props[name] = apiSchema(p)
+					}
+				}
+				out[k] = props
+				continue
+			}
+			out[k] = apiSchema(val)
+		}
+		if out["type"] == "object" {
+			out["additionalProperties"] = false
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = apiSchema(x)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = apiSchema(x)
+		}
+		return out
+	default:
+		return v
+	}
 }

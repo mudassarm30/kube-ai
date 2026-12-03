@@ -36,3 +36,28 @@ func TestAnthropicParams(t *testing.T) {
 		}
 	}
 }
+
+func TestAPISchemaDropsUnsupportedKeywords(t *testing.T) {
+	in := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"maxLength": map[string]any{"type": "string", "maxLength": 10}, // a property named like a keyword stays
+			"steps": map[string]any{"type": "array", "maxItems": 8,
+				"items": map[string]any{"type": "object", "properties": map[string]any{"n": map[string]any{"type": "integer", "minimum": 0}}}},
+		},
+	}
+	out := APISchema(in)
+	b, _ := json.Marshal(out)
+	s := string(b)
+	for _, bad := range []string{`"maxItems"`, `"minimum"`, `"maxLength":10`} {
+		if strings.Contains(s, bad) {
+			t.Errorf("%s survived: %s", bad, s)
+		}
+	}
+	if !strings.Contains(s, `"maxLength":{"type":"string"}`) || strings.Count(s, `"additionalProperties":false`) != 2 {
+		t.Errorf("unexpected schema: %s", s)
+	}
+	if _, ok := in["properties"].(map[string]any)["steps"].(map[string]any)["maxItems"]; !ok {
+		t.Error("the original schema was changed")
+	}
+}
