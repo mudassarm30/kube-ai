@@ -83,7 +83,7 @@ func banner() {
 		fmt.Println("  " + strings.Join(logo, "\n  "))
 	}
 	fmt.Println()
-	fmt.Println("  " + ui.Bold(ui.Teal("Kubernetes, in plain English.")))
+	fmt.Println("  " + ui.Bold(ui.Teal("Kubernetes, in plain English.")) + "  " + ui.Dim("kube "+displayVersion()))
 	fmt.Println("  " + ui.Dim("Ask for anything. kube learns each tool the moment you need it, plans it, and asks before it acts."))
 	fmt.Println()
 	fmt.Println("  " + statusLine())
@@ -152,6 +152,15 @@ func firstRun() {
 }
 
 // statusLine summarizes the brain, what kube has learned, and the current cluster.
+// displayVersion is kube's version as the banner shows it: "v0.1.5", or "dev" for a local build.
+func displayVersion() string {
+	v := strings.TrimSpace(Version)
+	if v == "" || v == "dev" || strings.HasPrefix(v, "v") || !strings.ContainsAny(v[:1], "0123456789") {
+		return v
+	}
+	return "v" + v
+}
+
 func statusLine() string {
 	dot := sym("●", "*")
 	var parts []string

@@ -351,7 +351,11 @@ func modelCmd(args []string, flags map[string]string) error {
 		if p != config.ProviderAuto && p != config.ProviderLocal && p != config.ProviderNone && p != config.ProviderAnthropic && p != config.ProviderOpenAI {
 			return fmt.Errorf("unknown provider %q", p)
 		}
-		cfg.Model = config.Model{Provider: p, Model: flags["model"], BaseURL: flags["base-url"], KeyEnv: flags["key-env"]}
+		model := flags["model"]
+		if p == config.ProviderAnthropic {
+			model = llm.ResolveAnthropicModel(model) // haiku, sonnet, opus
+		}
+		cfg.Model = config.Model{Provider: p, Model: model, BaseURL: flags["base-url"], KeyEnv: flags["key-env"]}
 		if p == config.ProviderAnthropic && cfg.Model.KeyEnv == "" {
 			cfg.Model.KeyEnv = "ANTHROPIC_API_KEY"
 		}

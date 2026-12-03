@@ -103,6 +103,7 @@ checksum-verified). It contains:
 kube model                 # which brain answers
 kube model pull [medium|large]   # download (or upgrade) the brain
 kube model use anthropic   # use a hosted model instead (your key: kube model key)
+kube model use anthropic --model haiku   # Claude Haiku 5.5: fast and cheap (also: sonnet, opus)
 kube model use openai --base-url http://localhost:11434/v1 --model qwen2.5-coder:7b
 kube model use auto        # back to the built-in brain
 kube model stop            # stop the brain's background server
