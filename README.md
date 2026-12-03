@@ -69,7 +69,11 @@ glyph with what it is doing and for how long:
 When each piece of work finishes, that line turns into a single result (`✓ kubectl v1.37.3 ready · learned 157
 concepts`).
 
-- **Questions** ("is there a cluster?", "which version of kubectl do I have?") run their read-only commands behind
+- **Questions about concepts** ("what is a ConfigMap?", "difference between a Deployment and a StatefulSet",
+  "how do I roll back a release?") get a written answer, with example commands or YAML where they help. Nothing runs.
+  kube tells these apart from questions about your cluster by their wording ("my", "do I have", "which", "show", a name
+  the cluster has); when a hosted brain is in use, it decides the unclear ones.
+- **Questions about your cluster** ("is there a cluster?", "which version of kubectl do I have?") run their read-only commands behind
   the status line and end with the answer:
   `● The version of kubectl you have is v1.37.3.`
   When you asked to see something ("show me all pods", "list my contexts"), the output itself is shown above the

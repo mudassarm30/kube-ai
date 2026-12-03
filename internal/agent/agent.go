@@ -47,6 +47,11 @@ type Step struct {
 }
 
 type Plan struct {
+	// About is "concept" for a question answered from knowledge (what something is, how
+	// it works, why, when to use it), or "cluster" for a request that needs this cluster
+	// or machine, to look at or to change.
+	About       string `json:"about,omitempty"`
+	Answer      string `json:"answer,omitempty"` // the descriptive answer to a concept question
 	Explanation string `json:"explanation"`
 	Question    string `json:"question"`
 	Steps       []Step `json:"steps"`
@@ -77,6 +82,33 @@ var PlanSchema = map[string]any{
 	"required":             []string{"explanation", "question", "steps"},
 	"additionalProperties": false,
 }
+
+// AnswerSchema: a question about concepts gets a written answer and nothing to run.
+var AnswerSchema = map[string]any{
+	"type":                 "object",
+	"properties":           map[string]any{"answer": map[string]any{"type": "string", "maxLength": 2500}},
+	"required":             []string{"answer"},
+	"additionalProperties": false,
+}
+
+// OpenSchema lets the brain decide between an answer and a plan, for prompts kube's own
+// rules cannot place. Keys are written in alphabetical order, so "about" comes first.
+var OpenSchema = func() map[string]any {
+	props := map[string]any{
+		"about":  map[string]any{"type": "string", "enum": []string{AboutConcept, AboutCluster}},
+		"answer": map[string]any{"type": "string", "maxLength": 2500},
+	}
+	for k, v := range PlanSchema["properties"].(map[string]any) {
+		props[k] = v
+	}
+	return map[string]any{"type": "object", "properties": props, "additionalProperties": false,
+		"required": []string{"about", "answer", "explanation", "question", "steps"}}
+}()
+
+const (
+	AboutConcept = "concept"
+	AboutCluster = "cluster"
+)
 
 // Version is kube's version (set by main); it stamps the self-knowledge bundle.
 var Version = "dev"
@@ -194,26 +226,47 @@ func Run(prompt string, opt Options) error {
 		}
 	}
 	user := userPrompt(prompt, hits, budget, cluster, facts)
-	if explain {
-		user += "\n\nThis asks how to do something or what something is. Answer it in \"explanation\": 2 to 5 sentences, " +
-			"with the exact commands to use in backticks, taken from the knowledge above. Return no steps: nothing is run."
+	schema := PlanSchema
+	switch classifyPrompt(prompt, inv) {
+	case AboutConcept:
+		schema = AnswerSchema
+		user += "\n\nThis is a question about concepts or how to do something. Reply with \"answer\" only; nothing is run."
+	case "":
+		if model.Remote() { // a capable brain decides; a small local one plans, as it always did
+			schema = OpenSchema
+		}
 	}
+	ui.Detail("reply: %s", replyKind(schema))
 	if model.Remote() {
 		user = Redact(user)
 	}
 	ui.Detail("planning with %s", model.Name())
-	reply, err := model.Complete(ctx, llm.Request{System: system, User: user, Schema: PlanSchema, MaxTokens: 2048})
+	reply, err := model.Complete(ctx, llm.Request{System: system, User: user, Schema: schema, MaxTokens: 2048})
 	if err != nil {
 		think.Done("")
 		return err
 	}
 	tm.mark("planned")
+	if !schemaHas(schema, "steps") {
+		var a Plan
+		if err := learnDecode(reply, &a); err != nil {
+			if a.Answer = salvageAnswer(reply); a.Answer == "" {
+				think.Done("")
+				return fmt.Errorf("the model's answer was not valid JSON (%v); raw reply:\n%s", err, reply)
+			}
+		}
+		a.About = AboutConcept
+		think.Done("")
+		audit.Write(audit.Entry{Kind: "answer", Prompt: prompt, Note: a.Answer})
+		return explainAnswer(&a, lf)
+	}
 	plan, err := parsePlan(reply)
 	if err != nil {
 		return fmt.Errorf("the model's plan was not valid JSON (%v); raw reply:\n%s", err, reply)
 	}
-	if explain {
+	if plan.About == AboutConcept || (len(plan.Steps) == 0 && strings.TrimSpace(plan.Answer) != "") {
 		think.Done("")
+		audit.Write(audit.Entry{Kind: "answer", Prompt: prompt, Note: plan.Answer})
 		return explainAnswer(plan, lf)
 	}
 	plan = dropLearnedInstalls(plan, lf)
@@ -615,10 +668,14 @@ func learnDecode(reply string, v any) error {
 
 var backtickRe = regexp.MustCompile("`([^`\n]+)`")
 
-// explainAnswer prints the brain's answer to a how-to question, checking every
-// command it mentions against the learned --help pages.
+// explainAnswer prints the brain's answer to a question about concepts or how to do
+// something, checking every command it mentions against the learned --help pages.
+// Nothing is run.
 func explainAnswer(p *Plan, lf *lock.File) error {
-	text := strings.TrimSpace(p.Explanation)
+	text := strings.TrimSpace(p.Answer)
+	if text == "" {
+		text = strings.TrimSpace(p.Explanation)
+	}
 	var cmds []string
 	for _, m := range backtickRe.FindAllStringSubmatch(text, -1) {
 		cmds = append(cmds, m[1])
@@ -632,11 +689,105 @@ func explainAnswer(p *Plan, lf *lock.File) error {
 	if text == "" {
 		return nil
 	}
-	ui.Info("%s %s", ui.Green("●"), text)
+	ui.Info("%s %s", ui.Green("●"), renderMarkdown(text))
 	for _, is := range check.Commands(cmds, lf) {
 		ui.Info("  %s %s", ui.Amber("!"), ui.Amber(issueLine(is)))
 	}
 	return nil
+}
+
+var (
+	mdBoldRe = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+	mdCodeRe = regexp.MustCompile("`([^`\n]+)`")
+)
+
+// renderMarkdown shows the brain's markdown in the terminal: headings and **bold** in
+// bold, `code` and fenced blocks in colour, indented under the answer's bullet.
+func renderMarkdown(s string) string {
+	var out []string
+	inFence := false
+	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
+		switch t := strings.TrimSpace(l); {
+		case strings.HasPrefix(t, "```"):
+			inFence = !inFence
+			continue
+		case inFence:
+			out = append(out, "    "+ui.Teal(l))
+			continue
+		case strings.HasPrefix(t, "#"):
+			l = ui.Bold(strings.TrimSpace(strings.TrimLeft(t, "#")))
+		default:
+			l = mdBoldRe.ReplaceAllStringFunc(l, func(m string) string { return ui.Bold(mdBoldRe.FindStringSubmatch(m)[1]) })
+			l = mdCodeRe.ReplaceAllStringFunc(l, func(m string) string { return ui.Teal(mdCodeRe.FindStringSubmatch(m)[1]) })
+		}
+		if len(out) > 0 {
+			l = "  " + l
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}
+
+var answerFieldRe = regexp.MustCompile(`(?s)"answer"\s*:\s*"((?:[^"\\]|\\.)*)`)
+
+// salvageAnswer recovers the text of an answer whose JSON was cut off (a small model
+// that ran out of room), ending it at the last whole sentence.
+func salvageAnswer(reply string) string {
+	m := answerFieldRe.FindStringSubmatch(reply)
+	if m == nil {
+		return ""
+	}
+	raw := strings.TrimSuffix(m[1], "\\")
+	var s string
+	if err := json.Unmarshal([]byte(`"`+raw+`"`), &s); err != nil {
+		return ""
+	}
+	return wholeSentences(s)
+}
+
+func replyKind(schema map[string]any) string {
+	switch {
+	case !schemaHas(schema, "steps"):
+		return "an answer (a question about concepts)"
+	case schemaHas(schema, "about"):
+		return "an answer or a plan (the brain decides)"
+	}
+	return "a plan"
+}
+
+func schemaHas(schema map[string]any, key string) bool {
+	_, ok := schema["properties"].(map[string]any)[key]
+	return ok
+}
+
+var (
+	// conceptRe: questions answered from knowledge: what something is, why, how it works, how to do it.
+	conceptRe = regexp.MustCompile(`(?i)^\s*(what('?s|\s+is|\s+are|\s+does|\s+do|\s+happens)?\b|whats\b|why\b|explain\b|define\b|describe\s+(the\s+)?differences?\b|(the\s+)?differences?\s+between\b|compare\b|when\s+(should|to|do|would|is)\b|tell\s+me\s+(about|how|what|why)\b|how\s+(does|do|is|are)\b.*\b(work|works|differ|differs|compare)\b|how\s+(do|can|should|would)\s+(i|you|we|one)\b|how\s+to\b|is\s+it\s+(better|possible|safe|ok|okay|a good idea)\b|should\s+i\b|can\s+you\s+explain\b|best\s+practices?\b)`)
+	// stateRe: words that point at this cluster or machine rather than the concept.
+	stateRe = regexp.MustCompile(`(?i)\b(my|our|mine|this cluster|the cluster|in (the )?namespace|running|exist|exists|do i have|have i|i have|currently|right now|deployed|installed|on minikube|version of)\b`)
+	// actionRe: requests that look at or change things.
+	actionRe = regexp.MustCompile(`(?i)^\s*(please\s+)?(list|show|get|display|print|describe|find|check|count|create|make|deploy|install|add|apply|run|start|stop|restart|reload|delete|remove|scale|expose|update|upgrade|set|edit|copy|cp|exec|drain|cordon|uncordon|label|annotate|patch|roll\s*out|rollback|undo|watch|follow|tail|port-forward|forward|open|connect|join|reset|init|which|how\s+many|is\s+there|are\s+there|do\s+i)\b`)
+	// howToRe: "how do I ..." asks for instructions even when it names something on the cluster.
+	howToRe = regexp.MustCompile(`(?i)^\s*(how\s+(do|can|should|would)\s+(i|you|we|one)\b|how\s+to\b)`)
+)
+
+// classifyPrompt says whether a prompt is a question about concepts (AboutConcept), a request
+// about this cluster (AboutCluster), or unclear (""). A question that names an object
+// the cluster has, or points at the cluster's state, is about the cluster, unless it
+// asks how to do something.
+func classifyPrompt(prompt string, inv *Inventory) string {
+	switch {
+	case howToRe.MatchString(prompt):
+		return AboutConcept
+	case actionRe.MatchString(prompt):
+		return AboutCluster
+	case conceptRe.MatchString(prompt):
+		if stateRe.MatchString(prompt) || (inv != nil && len(inv.named(prompt)) > 0) {
+			return AboutCluster
+		}
+		return AboutConcept
+	}
+	return ""
 }
 
 func noModel(prompt string, hits []okfindex.Hit, lf *lock.File) error {
@@ -697,7 +848,12 @@ func systemPrompt(lf *lock.File, sh osshell.Shell, needs []Need, b llm.Budget) s
 			}
 		}
 	}
-	return fmt.Sprintf(`You are kube, an assistant inside a terminal that operates Kubernetes. Turn the user's request into a short plan of shell commands.
+	return fmt.Sprintf(`You are kube, an assistant inside a terminal that operates Kubernetes. You either answer the user's question, or turn their request into a short plan of shell commands.
+
+First decide "about":
+- "concept": the user asks what something is, how it works, why, when to use it, how things compare, or for best practices or an example: anything answered from knowledge, without looking at or changing this cluster. Write "answer": a clear, descriptive answer, like a good teacher: a few short paragraphs or a list, with an example command or YAML in backticks when it helps. Return no steps; nothing is run.
+- "cluster": the request needs this cluster or machine, to see its state ("which", "how many", "is X running", "show", "list", "my", a name from the cluster) or to change it. Leave "answer" empty and plan commands.
+- When it is unclear whether the user wants an explanation or their cluster's state, choose "concept", and end the answer with the request that shows theirs, written as: kube "<request>".
 
 Machine: %s/%s. Shell: %s. %s is first on PATH.
 Installed tools (use these versions' flags): %s
@@ -716,7 +872,7 @@ Rules:
 - explanation: one short sentence saying what the commands will do, e.g. "Creates an nginx Deployment with 3 replicas and a Service on port 80." Never describe the user or the request.
 - Do not copy image names, versions or digests from documentation examples unless the user asked for them.
 - Make sure the plan does everything the request asks for (counts, names, ports, replicas).
-- For a question, plan read-only commands that find the answer; kube runs them and then reports the answer.
+- For a question about this cluster, plan read-only commands that find the answer; kube runs them and then reports the answer.
 
 %s
 Tool overviews:
