@@ -81,7 +81,7 @@ for n, path in enumerate(CAST.split("+")):
     COLS, ROWS = hdr["width"], hdr["height"]
     evs = [json.loads(l) for l in lines[1:]]
     if n:
-        events.append([offset, "o", "\x1b[2J\x1b[H"])
+        events.append([offset, "o", "\x1b[2J\x1b[H", "scene"])
         offset += 0.01
     for e in evs:
         events.append([e[0] + offset, e[1], e[2]])
@@ -108,6 +108,18 @@ for e in out_events:
 vt = []          # video time of each output event
 speed_at = []    # speed-up factor shown at each event (1 = real time)
 IDLE_CAP, BUSY_MAX = 2.2, 3.2
+HOLD, HOLD_LONG = 5.0, 8.0  # seconds a scene's final screen stays up (long: a scene with lots to read)
+
+
+def hold_for(k):
+    """How long to hold the scene that ends before event k: longer when it printed a lot."""
+    j = k - 1
+    printed = 0
+    while j >= 0 and len(out_events[j]) <= 3:
+        printed += out_events[j][2].count("\n")
+        j -= 1
+    return HOLD_LONG if printed > 20 else HOLD
+
 t_real_prev, t_vid = None, 1.0
 i = 0
 runs = {}
@@ -140,6 +152,8 @@ for k, e in enumerate(out_events):
         dt = dt / f
     else:
         dt = min(dt, IDLE_CAP)
+    if len(e) > 3:  # a new scene: hold the last one so its answer can be read
+        dt = hold_for(k)
     t_vid += dt
     vt.append(t_vid)
     speed_at.append(f)
@@ -152,7 +166,7 @@ for e in events:
         # first output event at/after the marker
         idx = next((k for k, o in enumerate(out_events) if o[0] >= e[0]), len(out_events) - 1)
         markers.append((vt[idx] - 0.3, e[2]))
-TERM_END = vt[-1] + 2.0
+TERM_END = vt[-1] + hold_for(len(out_events))
 
 # ---- static layers
 def background():
@@ -250,7 +264,7 @@ def caption(img, text, alpha=1.0):
 
 def badge(img, factor):
     d = ImageDraw.Draw(img)
-    txt = f"⏩ sped up {int(round(factor))}×" + (f"  ({BADGE_NOTE})" if BADGE_NOTE else "")
+    txt = f"»  sped up {int(round(factor))}×" + (f"  ({BADGE_NOTE})" if BADGE_NOTE else "")
     f = sans(22, True)
     w = f.getlength(txt) + 36
     x, y = TX + TW - w - 20, TY + TH - 56
@@ -282,7 +296,7 @@ END = card([
     ("Open source · built in Go · runs on Linux, macOS and Windows", 36, False, (170, 190, 220)),
     ("github.com/mudassarm30/kube-ai", 72, True, (255, 255, 255)),
     ("Contributions welcome: providers · safety checks · YAML · packaging · docs", 34, False, (150, 200, 255)),
-    ("⭐ Star it, try it, open an issue or a PR", 44, True, (250, 204, 21)),
+    ("★  Star it, try it, open an issue or a PR", 44, True, (250, 204, 21)),
 ])
 
 
