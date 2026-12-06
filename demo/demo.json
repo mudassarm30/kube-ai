@@ -10,7 +10,7 @@
   {"cmd": "kube \"what is a configmap?\"", "after": 4.0},
 
   {"marker": "4|Ask about your cluster~read-only commands, then a plain answer"},
-  {"cmd": "kube \"how many nodes does my cluster have?\"", "after": 3.5},
+  {"cmd": "kube \"show me the nodes in my cluster\"", "after": 3.5},
 
   {"marker": "5|Make a change~a plan first; it runs only after your yes"},
   {"cmd": "kube \"create a deployment named web with nginx:1.27 and 3 replicas\"", "answers": ["y"], "after": 3.5},
