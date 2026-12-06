@@ -9,7 +9,7 @@ the scene for the captions. Nothing is faked: the renderer only compresses waiti
 """
 import fcntl, json, os, pty, re, select, struct, sys, termios, time
 
-COLS, ROWS = 104, 28
+COLS, ROWS = 120, 28
 PS1_MARK = "demo@ubuntu"
 SCRIPT = json.load(open(sys.argv[1]))
 OUT = sys.argv[2]
