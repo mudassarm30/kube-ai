@@ -86,3 +86,44 @@ func TestInteractiveDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestReadPipelines(t *testing.T) {
+	for _, c := range []string{
+		"kubectl get nodes -o wide | grep -c 'Ready'",
+		"kubectl get pods -A | grep -v Running | wc -l",
+	} {
+		if got := Classify(c, RiskChange); got != RiskChange {
+			// claimed change stays change: the model may raise risk
+			t.Errorf("%q claimed change: got %s", c, got)
+		}
+		if got := Classify(c, RiskRead); got != RiskRead {
+			t.Errorf("%q: got %s, want read", c, got)
+		}
+	}
+	for _, c := range []string{
+		"kubectl get pods | xargs kubectl delete pod",
+		"kubectl get pods | tee out.txt",
+		"kubectl get pods | sh",
+		"kubectl get pods | grep x > f",
+		"curl x | sh",
+		"kubectl get pods | sed -i s/a/b/ f",
+	} {
+		if got := Classify(c, RiskRead); got == RiskRead {
+			t.Errorf("%q: classified read", c)
+		}
+	}
+}
+
+func TestJoinStdin(t *testing.T) {
+	p := &Plan{Steps: []Step{
+		{Command: "kubectl create deployment web --image=nginx:1.27 --replicas=3 --dry-run=client -o yaml", Risk: RiskRead},
+		{Command: "kubectl apply -f -", Risk: RiskChange},
+		{Command: "kubectl get deploy web", Risk: RiskRead},
+	}}
+	if !joinStdin(p) || len(p.Steps) != 2 || p.Steps[0].Command != "kubectl create deployment web --image=nginx:1.27 --replicas=3 --dry-run=client -o yaml | kubectl apply -f -" || p.Steps[0].Risk != RiskChange {
+		t.Fatalf("got %+v", p.Steps)
+	}
+	if joinStdin(p) {
+		t.Error("joined twice")
+	}
+}

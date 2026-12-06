@@ -20,6 +20,27 @@ var (
 	readRe        = regexp.MustCompile(`(?i)^\s*(kubectl\s+(get|describe|logs|top|explain|api-resources|api-versions|version|cluster-info|config\s+(view|get-contexts|current-context)|auth\s+can-i|diff)|kubeadm\s+(version|config\s+print|certs\s+check-expiration|token\s+list)|helm\s+(list|ls|status|get|show|search|version|template)|kind\s+(get|version)|cat|ls|echo|which|uname|systemctl\s+status|journalctl|free|df|ip\s+a|hostname)\b`)
 )
 
+// filterRe: commands that only transform text on stdin (no -i, no files written).
+var filterRe = regexp.MustCompile(`^\s*(grep|egrep|fgrep|wc|head|tail|sort|uniq|cut|jq|column|tr|nl)(\s+[^-\s][^\s]*|\s+-[\w-]+(=\S+)?|\s+'[^']*'|\s+"[^"]*")*\s*$`)
+
+// readPipeline: a read command piped only through text filters, e.g.
+// "kubectl get nodes | grep -c Ready". Nothing in it can change anything.
+func readPipeline(command string) bool {
+	if strings.ContainsAny(command, ";&>`$") || strings.Contains(command, "||") || !strings.Contains(command, "|") {
+		return false
+	}
+	parts := strings.Split(command, "|")
+	if !readRe.MatchString(parts[0]) {
+		return false
+	}
+	for _, p := range parts[1:] {
+		if !filterRe.MatchString(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // Classify takes the higher of the model's claimed risk and kube's own reading of the command.
 // The model can raise a command's risk but never lower it below what kube detects.
 func Classify(command, claimed string) string {
@@ -27,6 +48,8 @@ func Classify(command, claimed string) string {
 	if destructiveRe.MatchString(command) {
 		detected = RiskDestructive
 	} else if !strings.ContainsAny(command, ";&|>`$") && (readRe.MatchString(command) || dryRunRe.MatchString(command)) {
+		detected = RiskRead
+	} else if readPipeline(command) {
 		detected = RiskRead
 	}
 	if c, ok := rank[claimed]; ok && c > rank[detected] {

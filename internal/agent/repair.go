@@ -54,6 +54,9 @@ const maxRepairs = 2
 // tool's own help page and the matching docs in front of it. Each fix becomes a lesson.
 func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt, system string,
 	lf *lock.File, inv *Inventory, indexes []*okfindex.Index, think *ui.Task) (*Plan, []Issue) {
+	if joinStdin(plan) {
+		ui.Detail("kube joined a step that reads stdin to the step that writes it")
+	}
 	if fixed := inv.Fix(plan, prompt); fixed != nil {
 		ui.Detail("kube corrected the plan itself: %s", fixed.Explanation)
 		plan = fixed
@@ -78,6 +81,7 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 			break
 		}
 		plan = dropLearnedInstalls(fixed, lf)
+		joinStdin(plan)
 		if f := inv.Fix(plan, prompt); f != nil {
 			plan = f
 		}
@@ -235,4 +239,31 @@ func planCommands(p *Plan) string {
 		cmds = append(cmds, s.Command)
 	}
 	return strings.Join(cmds, "\n")
+}
+
+var (
+	readsStdinRe = regexp.MustCompile(`^\s*kubectl\s+(apply|create|replace)\b.*\s(-f|--filename)(\s+|=)-(\s|$)`)
+	writesYAMLRe = regexp.MustCompile(`\s(-o|--output)(\s+|=)(yaml|json)\b`)
+)
+
+// joinStdin repairs a plan that renders YAML in one step and reads it from stdin in the
+// next ("kubectl create deployment ... --dry-run=client -o yaml", then "kubectl apply -f -"):
+// each step runs on its own, so the second would read nothing. They become one pipeline.
+func joinStdin(p *Plan) bool {
+	changed := false
+	for i := 0; i+1 < len(p.Steps); i++ {
+		a, b := p.Steps[i], p.Steps[i+1]
+		if !writesYAMLRe.MatchString(a.Command) || strings.Contains(a.Command, "|") ||
+			!readsStdinRe.MatchString(b.Command) || strings.Contains(b.Command, "|") {
+			continue
+		}
+		risk := b.Risk
+		if rank[a.Risk] > rank[risk] {
+			risk = a.Risk
+		}
+		joined := Step{Command: strings.TrimSpace(a.Command) + " | " + strings.TrimSpace(b.Command), Why: b.Why, Risk: risk}
+		p.Steps = append(append(p.Steps[:i:i], joined), p.Steps[i+2:]...)
+		changed = true
+	}
+	return changed
 }

@@ -1,2 +1,11 @@
 dist/
 *.test
+
+# never commit secrets: kube keeps API keys in ~/.kube-ai/credentials-* (0600), outside the repo
+credentials
+credentials-*
+.kube-ai/
+.env
+.env.*
+*.key
+*.pem

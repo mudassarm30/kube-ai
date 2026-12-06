@@ -1,0 +1,26 @@
+[
+  {"marker": "1|Install~one package, no dependencies"},
+  {"cmd": "sudo apt install ./kube-shell_0.1.10_amd64.deb", "after": 1.5},
+  {"cmd": "kube version", "after": 2.0},
+
+  {"marker": "2|Setup~a built-in local brain, or any provider: Anthropic, OpenAI, Gemini, Ollama…"},
+  {"cmd": "kube model", "after": 3.0},
+
+  {"marker": "3|Ask a question~answered from knowledge; nothing runs"},
+  {"cmd": "kube \"what is a configmap?\"", "after": 4.0},
+
+  {"marker": "4|Ask about your cluster~read-only commands, then a plain answer"},
+  {"cmd": "kube \"how many nodes does my cluster have?\"", "after": 3.5},
+
+  {"marker": "5|Make a change~a plan first; it runs only after your yes"},
+  {"cmd": "kube \"create a deployment named web with nginx:1.27 and 3 replicas\"", "answers": ["y"], "after": 3.5},
+
+  {"marker": "6|Change it again~scale up in plain English"},
+  {"cmd": "kube \"scale web to 5 replicas\"", "answers": ["y"], "after": 3.5},
+
+  {"marker": "7|Write YAML~best practices, checked by the cluster's API server before it is saved"},
+  {"cmd": "kube \"write a deployment yaml for redis:7.4 with a service on port 6379\"", "answers": ["y", "y"], "after": 4.5},
+
+  {"marker": "8|See the result"},
+  {"cmd": "kube \"show me all deployments and pods\"", "after": 5.0}
+]
