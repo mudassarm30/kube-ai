@@ -1,0 +1,14 @@
+{
+ "title": "Meet kube. Kubernetes, in plain English.",
+ "scenes": [
+  "Installing it takes one package, with no dependencies.",
+  "Out of the box, kube uses a built-in local model. Or connect any provider: Anthropic, OpenAI, Gemini, or Ollama.",
+  "Ask a question, and you get a clear answer. Nothing runs. The first time, kube installs kube control, and learns it from its own docs.",
+  "Ask about your cluster. kube runs read-only commands, and tells you what it found.",
+  "Ask for a change, and kube shows you the plan first. Nothing happens until you say yes.",
+  "Scaling up is just as easy.",
+  "kube writes YAML too, with probes, resource limits, and matching labels. Your cluster's own API server checks it before it's saved. Then kube offers to apply it.",
+  "And there's the result. Two deployments, with every pod running."
+ ],
+ "end": "kube is open source. Try it, star it, and help make it better."
+}

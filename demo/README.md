@@ -24,6 +24,36 @@ DEMO_HOME=$HOME python3 record.py demo.json session.cast
 BADGE_NOTE="Claude Haiku" python3 render.py session.cast /dev/null kube-demo.mp4
 ```
 
+## Narration, music and sound effects
+
+- `narration.json`: what the narrator says on the title card, in each scene and on the end card.
+- `tts.py`: speaks it with [Piper](https://github.com/rhasspy/piper) (offline). The demo uses the public-domain
+  LJSpeech voice: `en_US-ljspeech-high.onnx` from `rhasspy/piper-voices` on Hugging Face.
+- `soundtrack.py`: synthesizes original background music (no samples, free to publish), typing clicks, a whoosh
+  between scenes and a chime when kube answers, ducks the music under the voice and mixes it all.
+
+```bash
+pip install piper-tts numpy scipy
+```
+```bash
+python3 tts.py en_US-ljspeech-high.onnx
+```
+```bash
+MIN=$(python3 -c "import json;d=json.load(open('durations.json'));print(json.dumps([d[f'scene{i}']+2 for i in range(1,9)]))")
+```
+```bash
+MIN_SCENE="$MIN" TIMELINE=tl.json python3 render.py s1.cast+s2.cast+... /dev/null silent.mp4
+```
+```bash
+python3 soundtrack.py tl.json . soundtrack.wav
+```
+```bash
+ffmpeg -i silent.mp4 -i soundtrack.wav -map 0:v -map 1:a -c:v copy -af loudnorm=I=-14:TP=-1.5 -c:a aac -b:a 192k -shortest kube-demo.mp4
+```
+
+`MIN_SCENE` stretches each scene to fit its narration; `TIMELINE` records when scenes start, keys are typed and
+answers appear, which `soundtrack.py` follows.
+
 `BADGE_NOTE` is the text shown next to "sped up" while kube is thinking (leave it empty for none).
 
 Before you record with a hosted model, check that no key is shown: `kube model` prints only whether a key is set,

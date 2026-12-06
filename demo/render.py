@@ -120,6 +120,15 @@ def hold_for(k):
         j -= 1
     return HOLD_LONG if printed > 35 else HOLD
 
+# MIN_SCENE: a JSON list of the least seconds each scene lasts (to fit its narration)
+MIN_SCENE = json.loads(os.environ.get("MIN_SCENE", "[]"))
+scene_no, scene_start = 0, 1.0
+
+
+def min_scene(n):
+    return MIN_SCENE[n] if n < len(MIN_SCENE) else 0.0
+
+
 t_real_prev, t_vid = None, 1.0
 i = 0
 runs = {}
@@ -153,7 +162,9 @@ for k, e in enumerate(out_events):
     else:
         dt = min(dt, IDLE_CAP)
     if len(e) > 3:  # a new scene: hold the last one so its answer can be read
-        dt = hold_for(k)
+        dt = max(hold_for(k), min_scene(scene_no) - (t_vid - scene_start))
+        scene_no += 1
+        scene_start = t_vid + dt
     t_vid += dt
     vt.append(t_vid)
     speed_at.append(f)
@@ -166,7 +177,33 @@ for e in events:
         # first output event at/after the marker
         idx = next((k for k, o in enumerate(out_events) if o[0] >= e[0]), len(out_events) - 1)
         markers.append((vt[idx] - 0.3, e[2]))
-TERM_END = vt[-1] + HOLD_LONG  # the last result stays up before the end card
+TERM_END = max(vt[-1] + HOLD_LONG, scene_start + min_scene(scene_no))  # the last result stays up
+
+# TIMELINE: write when things happen (video seconds), for the soundtrack
+TITLE_S, END_S = 4.0, 6.0
+if os.environ.get("TIMELINE"):
+    starts = [1.0] + [vt[k] for k, e in enumerate(out_events) if len(e) > 3]
+    keys, enters, answers = [], [], []
+    for k, e in enumerate(out_events):
+        d = e[2]
+        if "●" in d or "✓" in d:
+            answers.append(TITLE_S + vt[k])
+        if (k - 1) in run_of and speed_at[k] > 1.5:
+            continue
+        if len(d) == 1 and d.isprintable():
+            keys.append(TITLE_S + vt[k])
+        elif d.startswith("\r\n") and k and len(out_events[k - 1][2]) == 1:
+            enters.append(TITLE_S + vt[k])
+    json.dump({
+        "title": [0, TITLE_S],
+        "scenes": [[TITLE_S + a, TITLE_S + b] for a, b in zip(starts, starts[1:] + [TERM_END])],
+        "keys": keys, "enters": enters, "answers": answers,
+        "end": [TITLE_S + TERM_END, TITLE_S + TERM_END + END_S],
+        "total": TITLE_S + TERM_END + END_S,
+    }, open(os.environ["TIMELINE"], "w"), indent=1)
+
+if os.environ.get("TIMELINE_ONLY"):
+    sys.exit(0)
 
 # ---- static layers
 def background():
@@ -318,7 +355,6 @@ def emit(img, n=1):
         ff.stdin.write(b)
 
 
-TITLE_S, END_S = 4.0, 6.0
 for k in range(int(TITLE_S * FPS)):
     t = k / FPS
     emit(fade(TITLE, min(1, t / 0.6, (TITLE_S - t) / 0.4)))
