@@ -72,10 +72,20 @@ def colour(name, default):
 
 
 # ---- read the cast
-lines = open(CAST).read().splitlines()
-hdr = json.loads(lines[0])
-COLS, ROWS = hdr["width"], hdr["height"]
-events = [json.loads(l) for l in lines[1:]]
+# CAST may name several recordings joined with "+": they play in order, each on a clear screen
+events = []
+offset = 0.0
+for n, path in enumerate(CAST.split("+")):
+    lines = open(path).read().splitlines()
+    hdr = json.loads(lines[0])
+    COLS, ROWS = hdr["width"], hdr["height"]
+    evs = [json.loads(l) for l in lines[1:]]
+    if n:
+        events.append([offset, "o", "\x1b[2J\x1b[H"])
+        offset += 0.01
+    for e in evs:
+        events.append([e[0] + offset, e[1], e[2]])
+    offset = events[-1][0] + 0.5
 
 BUSY_RE = re.compile(r"^[·✢✳✶✻✽] .+…")
 
