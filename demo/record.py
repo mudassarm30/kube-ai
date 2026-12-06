@@ -23,7 +23,7 @@ env = {
     "HOME": HOME, "USER": "demo", "LOGNAME": "demo", "SHELL": "/bin/bash",
     "TERM": "xterm-256color", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
     "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-    "COLUMNS": str(COLS), "LINES": str(ROWS),
+    "COLUMNS": str(COLS), "LINES": str(ROWS), "DEBIAN_FRONTEND": "noninteractive",
     "PS1": "\\[\\e[1;32m\\]demo@ubuntu\\[\\e[0m\\]:\\[\\e[1;34m\\]\\w\\[\\e[0m\\]$ ",
     "HTTPS_PROXY": os.environ.get("HTTPS_PROXY", ""), "HTTP_PROXY": os.environ.get("HTTP_PROXY", ""),
     "NO_PROXY": os.environ.get("NO_PROXY", ""), "SSL_CERT_FILE": os.environ.get("SSL_CERT_FILE", "/root/.ccr/ca-bundle.crt"),
