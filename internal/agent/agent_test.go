@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -157,5 +158,22 @@ func TestTidyPlan(t *testing.T) {
 	tidyPlan(p, "deploy it")
 	if p.Question == "" {
 		t.Fatal("real question dropped")
+	}
+}
+
+func TestMissingFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	os.WriteFile("there.yaml", []byte("x"), 0o644)
+	p := &Plan{Steps: []Step{
+		{Command: "kubectl apply -f scale-web.yaml"},
+		{Command: "kubectl apply -f there.yaml"},
+		{Command: "cat > new.yaml <<'EOF'\nkind: X\nEOF"},
+		{Command: "kubectl apply -f new.yaml"},
+		{Command: "kubectl create deployment w --image=x --dry-run=client -o yaml | kubectl apply -f -"},
+		{Command: "kubectl apply -f https://example.com/x.yaml"},
+	}}
+	got := missingFiles(p)
+	if len(got) != 1 || got[0].Step != 1 || !strings.Contains(got[0].Problem, "scale-web.yaml") {
+		t.Fatalf("got %+v", got)
 	}
 }

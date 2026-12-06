@@ -61,7 +61,7 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 		ui.Detail("kube corrected the plan itself: %s", fixed.Explanation)
 		plan = fixed
 	}
-	issues := append(Validate(plan, lf), inv.Check(plan)...)
+	issues := append(append(Validate(plan, lf), inv.Check(plan)...), missingFiles(plan)...)
 	if len(issues) == 0 {
 		return plan, nil
 	}
@@ -70,9 +70,12 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 		for _, is := range issues {
 			ui.Detail("checker: %s", is)
 		}
-		if issues[0].Tool == clusterTool {
+		switch issues[0].Tool {
+		case clusterTool:
 			think.Status("checking the plan against the cluster")
-		} else {
+		case fileTool:
+			think.Status("checking the files the plan reads")
+		default:
 			think.Status("checking the plan against %s's docs", issues[0].Tool)
 		}
 		fixed, err := askForFix(ctx, model, system, prompt, plan, issueText(issues), issueKnowledge(issues, prompt, indexes))
@@ -86,12 +89,12 @@ func checkAndRepair(ctx context.Context, model llm.Provider, plan *Plan, prompt,
 		if f := inv.Fix(plan, prompt); f != nil {
 			plan = f
 		}
-		issues = append(Validate(plan, lf), inv.Check(plan)...)
+		issues = append(append(Validate(plan, lf), inv.Check(plan)...), missingFiles(plan)...)
 	}
 	if len(issues) == 0 {
 		for _, is := range original {
-			if is.Tool == clusterTool {
-				continue // about this cluster's objects, not the tool: not a lesson
+			if is.Tool == clusterTool || is.Tool == fileTool {
+				continue // about this cluster's objects or local files, not the tool: not a lesson
 			}
 			record(lf, is.Tool, lessons.Lesson{
 				Title: fmt.Sprintf("%s %s", is.Command, is.Problem),
@@ -304,4 +307,35 @@ func tidyPlan(p *Plan, prompt string) {
 		keep = append(keep, s)
 	}
 	p.Steps = keep
+}
+
+const fileTool = "files" // Issue.Tool for files a plan reads that are not there
+
+var (
+	fileFlagRe   = regexp.MustCompile(`(?:^|\s)(?:-f|--filename)(?:\s+|=)([^\s|;&<>]+)`)
+	writesFileRe = regexp.MustCompile(`(?:>|\btee(?:\s+-a)?)\s*['"]?([^\s'"|;&<>]+)`)
+)
+
+// missingFiles finds steps that read a local file (-f path) which neither exists nor is
+// written by an earlier step: "kubectl apply -f scale-web.yaml" for a file nobody wrote.
+func missingFiles(p *Plan) []Issue {
+	written := map[string]bool{}
+	var issues []Issue
+	for i, st := range p.Steps {
+		for _, m := range fileFlagRe.FindAllStringSubmatch(st.Command, -1) {
+			f := strings.Trim(m[1], `'"`)
+			if f == "-" || strings.Contains(f, "://") || strings.ContainsAny(f, "$*`") || written[f] {
+				continue
+			}
+			if _, err := os.Stat(f); err == nil {
+				continue
+			}
+			issues = append(issues, Issue{Step: i + 1, Tool: fileTool, Command: st.Command,
+				Problem: fmt.Sprintf("reads %s, which does not exist and no earlier step writes it; use a command that makes the change directly", f)})
+		}
+		for _, m := range writesFileRe.FindAllStringSubmatch(st.Command, -1) {
+			written[m[1]] = true
+		}
+	}
+	return issues
 }
