@@ -269,6 +269,7 @@ func Run(prompt string, opt Options) error {
 	if err != nil {
 		return fmt.Errorf("the model's plan was not valid JSON (%v); raw reply:\n%s", err, reply)
 	}
+	tidyPlan(plan, prompt)
 	if plan.About == AboutConcept || (len(plan.Steps) == 0 && strings.TrimSpace(plan.Answer) != "") {
 		think.Done("")
 		audit.Write(audit.Entry{Kind: "answer", Prompt: prompt, Note: plan.Answer})

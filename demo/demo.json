@@ -1,6 +1,6 @@
 [
   {"marker": "1|Install~one package, no dependencies"},
-  {"cmd": "sudo apt install ./kube-shell_0.1.10_amd64.deb", "after": 1.5},
+  {"cmd": "sudo apt install ./kube-shell_0.1.11_amd64.deb", "after": 1.5},
   {"cmd": "kube version", "after": 2.0},
 
   {"marker": "2|Setup~a built-in local brain, or any provider: Anthropic, OpenAI, Gemini, Ollama…"},

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Record a real terminal session as an asciicast v2 file.
 
-usage: DEMO_HOME=/home/demo record.py demo.json session.cast
+usage: DEMO_HOME=/home/demo record.py demo.json OUTDIR [SCENE ...]
+Each scene (from one marker to the next) is saved as OUTDIR/scene-N.cast; name scene numbers to
+record only those (to retake one). At each scene bash clears the screen itself (Ctrl-L).
 
 Runs bash in a pseudo-terminal, types each command at human speed, answers kube's
 confirm prompts, and records every byte with its time. Markers ("m" events) name
@@ -12,7 +14,9 @@ import fcntl, json, os, pty, re, select, struct, sys, termios, time
 COLS, ROWS = 120, 28
 PS1_MARK = "demo@ubuntu"
 SCRIPT = json.load(open(sys.argv[1]))
-OUT = sys.argv[2]
+OUTDIR = sys.argv[2]
+ONLY = {int(a) for a in sys.argv[3:]}
+os.makedirs(OUTDIR, exist_ok=True)
 
 HOME = os.environ.get("DEMO_HOME", "/home/demo")  # a clean home for the recording
 env = {
@@ -98,10 +102,32 @@ def run_until_prompt(answers, limit):
     print("timed out waiting for the prompt", file=sys.stderr)
 
 
+def save(n, evs):
+    if not evs:
+        return
+    t0 = evs[0][0]
+    with open(os.path.join(OUTDIR, f"scene-{n}.cast"), "w") as f:
+        f.write(json.dumps({"version": 2, "width": COLS, "height": ROWS, "timestamp": int(start),
+                            "env": {"TERM": "xterm-256color"}}) + "\n")
+        for e in evs:
+            f.write(json.dumps([round(e[0] - t0, 4), e[1], e[2]]) + "\n")
+
+
 wait_quiet(1.0)
+scene, mark = 0, None
 for step in SCRIPT:
     if "marker" in step:
+        if scene and (not ONLY or scene in ONLY):
+            save(scene, events[mark:])
+        scene += 1
+        if ONLY and scene not in ONLY:
+            continue
+        mark = len(events)
         events.append([now(), "m", step["marker"]])
+        os.write(fd, b"\x0c")  # Ctrl-L: bash clears the screen and redraws its prompt
+        wait_quiet(1.2)
+        continue
+    if ONLY and scene not in ONLY:
         continue
     if "pause" in step:
         wait_quiet(step["pause"])
@@ -123,13 +149,9 @@ for step in SCRIPT:
         type_text(inner["type"])
         wait_quiet(0.5)
         os.write(fd, b"\r")
-    run_until_prompt(step.get("answers", []), step.get("limit", 1500))
+    run_until_prompt(step.get("answers", []), step.get("limit", 2400))
     wait_quiet(step.get("after", 2.5))
-    print(f"[{now():7.1f}s] done: {step['cmd']}", file=sys.stderr, flush=True)
-
-with open(OUT, "w") as f:
-    f.write(json.dumps({"version": 2, "width": COLS, "height": ROWS, "timestamp": int(start),
-                        "env": {"TERM": "xterm-256color"}}) + "\n")
-    for e in events:
-        f.write(json.dumps(e) + "\n")
+    print(f"[{now():7.1f}s] scene {scene} done: {step['cmd']}", file=sys.stderr, flush=True)
+if scene and (not ONLY or scene in ONLY):
+    save(scene, events[mark:])
 os.kill(pid, 9)

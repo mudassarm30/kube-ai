@@ -127,3 +127,35 @@ func TestJoinStdin(t *testing.T) {
 		t.Error("joined twice")
 	}
 }
+
+func TestTidyPlan(t *testing.T) {
+	// commands in "question" with no steps become steps; kube <verb> becomes kubectl
+	p := &Plan{Question: "kube get nodes -o wide | grep -c Ready"}
+	tidyPlan(p, "how many nodes does my cluster have?")
+	if p.Question != "" || len(p.Steps) != 1 || p.Steps[0].Command != "kubectl get nodes -o wide | grep -c Ready" {
+		t.Fatalf("question: %+v", p)
+	}
+	// with steps: the question is dropped, port-forward is dropped, kube install kept
+	p = &Plan{Question: "kube create deployment web\nkube port-forw", Steps: []Step{
+		{Command: "kube install kubectl"},
+		{Command: "kubectl create deployment web --image=nginx:1.27 --replicas=3"},
+		{Command: "kube port-forward service/web 8080:80"},
+		{Command: "kubectl get pods -w"},
+	}}
+	tidyPlan(p, "create a deployment named web with nginx:1.27 and 3 replicas")
+	if p.Question != "" || len(p.Steps) != 2 || p.Steps[0].Command != "kube install kubectl" {
+		t.Fatalf("steps: %+v", p)
+	}
+	// asked for: kept
+	p = &Plan{Steps: []Step{{Command: "kubectl port-forward service/web 8080:80"}}}
+	tidyPlan(p, "port forward web to 8080")
+	if len(p.Steps) != 1 {
+		t.Fatalf("asked-for port-forward dropped")
+	}
+	// a real question stays
+	p = &Plan{Question: "Which namespace should the deployment go in?"}
+	tidyPlan(p, "deploy it")
+	if p.Question == "" {
+		t.Fatal("real question dropped")
+	}
+}
