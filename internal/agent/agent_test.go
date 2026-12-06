@@ -177,3 +177,16 @@ func TestMissingFiles(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestTidyDropsVerbosity(t *testing.T) {
+	p := &Plan{Steps: []Step{{Command: "kubectl get deployments,pods -o wide -v 100000000000000000000"}, {Command: "kubectl get pods --v=6 -A"}}}
+	tidyPlan(p, "show me all deployments and pods")
+	if p.Steps[0].Command != "kubectl get deployments,pods -o wide" || p.Steps[1].Command != "kubectl get pods -A" {
+		t.Fatalf("got %+v", p.Steps)
+	}
+	p = &Plan{Steps: []Step{{Command: "kubectl get pods -v=8"}}}
+	tidyPlan(p, "get pods with verbose output")
+	if p.Steps[0].Command != "kubectl get pods -v=8" {
+		t.Fatal("asked-for verbosity dropped")
+	}
+}

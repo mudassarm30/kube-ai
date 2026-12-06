@@ -277,12 +277,15 @@ var (
 	// "kube get pods": the brain meant kubectl (kube's own subcommands are kept)
 	kubeAsKubectlRe = regexp.MustCompile(`^\s*kube\s+(get|describe|create|apply|delete|scale|rollout|logs|exec|expose|set|label|annotate|patch|edit|top|port-forward|config|cluster-info|explain|run|cordon|uncordon|drain|taint|wait|diff|replace|autoscale|api-resources|version)\b`)
 	neverEndsRe     = regexp.MustCompile(`\b(port-forward|attach|proxy)\b|\s(-w|--watch|--watch-only)(\s|=|$)|\blogs\b.*\s(-f|--follow)(\s|=|$)`)
+	verbosityRe     = regexp.MustCompile(`\s(-v|--v)(=|\s+)\d+\b`)
+	asksVerboseRe   = regexp.MustCompile(`(?i)\b(verbose|verbosity|debug)\b`)
 	asksToWatchRe   = regexp.MustCompile(`(?i)\b(port[- ]?forward|forward|watch|follow|stream|tail|attach|proxy)\b`)
 )
 
 // tidyPlan repairs what small models often get wrong in a plan's shape, before any check:
 //   - commands written into "question" become the steps (or are dropped when there are steps);
 //   - "kube get pods" becomes "kubectl get pods" (kube install/... are kube's own);
+//   - kubectl's -v=N debug logging is dropped unless asked for;
 //   - commands that never finish (port-forward, --watch, logs -f) are dropped unless asked for.
 func tidyPlan(p *Plan, prompt string) {
 	if q := strings.TrimSpace(p.Question); q != "" && commandLineRe.MatchString(q) {
@@ -299,6 +302,9 @@ func tidyPlan(p *Plan, prompt string) {
 	for _, s := range p.Steps {
 		if kubeAsKubectlRe.MatchString(s.Command) {
 			s.Command = strings.Replace(s.Command, "kube", "kubectl", 1)
+		}
+		if strings.HasPrefix(strings.TrimSpace(s.Command), "kubectl") && !asksVerboseRe.MatchString(prompt) {
+			s.Command = verbosityRe.ReplaceAllString(s.Command, "") // debug logging nobody asked for
 		}
 		if neverEndsRe.MatchString(s.Command) && !asksToWatchRe.MatchString(prompt) {
 			ui.Detail("dropped %q: it never finishes, and the request did not ask for it", s.Command)
