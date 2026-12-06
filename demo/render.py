@@ -118,7 +118,7 @@ def hold_for(k):
     while j >= 0 and len(out_events[j]) <= 3:
         printed += out_events[j][2].count("\n")
         j -= 1
-    return HOLD_LONG if printed > 20 else HOLD
+    return HOLD_LONG if printed > 35 else HOLD
 
 t_real_prev, t_vid = None, 1.0
 i = 0
@@ -166,7 +166,7 @@ for e in events:
         # first output event at/after the marker
         idx = next((k for k, o in enumerate(out_events) if o[0] >= e[0]), len(out_events) - 1)
         markers.append((vt[idx] - 0.3, e[2]))
-TERM_END = vt[-1] + hold_for(len(out_events))
+TERM_END = vt[-1] + HOLD_LONG  # the last result stays up before the end card
 
 # ---- static layers
 def background():
