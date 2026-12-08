@@ -11,8 +11,8 @@ description: |
   Kube Shell: a terminal that speaks Kubernetes in English.
   Starts with no Kubernetes knowledge and learns each tool (kubectl, kubeadm,
   helm, ...) at its installed version the first time a prompt needs it.
-homepage: https://example.invalid/kube-shell
-license: Apache-2.0
+homepage: https://github.com/mudassarm30/kube-ai
+license: MIT
 contents:
   - src: dist/kube-linux-${KUBE_ARCH}
     dst: /usr/bin/kube
@@ -25,5 +25,7 @@ contents:
     dst: /usr/share/icons/hicolor/1024x1024/apps/kube-shell.png
   - src: README.md
     dst: /usr/share/doc/kube-shell/README.md
+  - src: LICENSE
+    dst: /usr/share/doc/kube-shell/copyright
 scripts:
   postinstall: packaging/linux/postinstall.sh

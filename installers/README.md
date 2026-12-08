@@ -1,15 +1,15 @@
-# Kube Shell installers (0.1.12)
+# Kube Shell installers (0.1.13)
 
 | OS | File | Install |
 |---|---|---|
-| Ubuntu / Debian (x86-64) | `kube-shell_0.1.12_amd64.deb` | `sudo apt install ./kube-shell_0.1.12_amd64.deb` |
-| Ubuntu / Debian (ARM64) | `kube-shell_0.1.12_arm64.deb` | `sudo apt install ./kube-shell_0.1.12_arm64.deb` |
-| Fedora / RHEL / SUSE (x86-64) | `kube-shell-0.1.12-1.x86_64.rpm` | `sudo dnf install ./kube-shell-0.1.12-1.x86_64.rpm` |
-| Fedora / RHEL / SUSE (ARM64) | `kube-shell-0.1.12-1.aarch64.rpm` | `sudo dnf install ./kube-shell-0.1.12-1.aarch64.rpm` |
-| Any Linux, no root | `kube-shell-0.1.12-linux-{amd64,arm64}.tar.gz` | extract, then run `./install.sh` (installs to `~/.local/bin`) |
-| Windows 10/11 (x64) | `KubeShell-Setup-0.1.12-windows-amd64.exe` | run it; no admin rights needed |
-| Windows 11 (ARM) | `KubeShell-Setup-0.1.12-windows-arm64.exe` | run it; no admin rights needed |
-| macOS 11+ (Intel + Apple Silicon) | `KubeShell-0.1.12-macos-universal.zip` | unzip and drag `Kube Shell.app` to Applications |
+| Ubuntu / Debian (x86-64) | `kube-shell_0.1.13_amd64.deb` | `sudo apt install ./kube-shell_0.1.13_amd64.deb` |
+| Ubuntu / Debian (ARM64) | `kube-shell_0.1.13_arm64.deb` | `sudo apt install ./kube-shell_0.1.13_arm64.deb` |
+| Fedora / RHEL / SUSE (x86-64) | `kube-shell-0.1.13-1.x86_64.rpm` | `sudo dnf install ./kube-shell-0.1.13-1.x86_64.rpm` |
+| Fedora / RHEL / SUSE (ARM64) | `kube-shell-0.1.13-1.aarch64.rpm` | `sudo dnf install ./kube-shell-0.1.13-1.aarch64.rpm` |
+| Any Linux, no root | `kube-shell-0.1.13-linux-{amd64,arm64}.tar.gz` | extract, then run `./install.sh` (installs to `~/.local/bin`) |
+| Windows 10/11 (x64) | `KubeShell-Setup-0.1.13-windows-amd64.exe` | run it; no admin rights needed |
+| Windows 11 (ARM) | `KubeShell-Setup-0.1.13-windows-arm64.exe` | run it; no admin rights needed |
+| macOS 11+ (Intel + Apple Silicon) | `KubeShell-0.1.13-macos-universal.zip` | unzip and drag `Kube Shell.app` to Applications |
 
 Checksums are in `SHA256SUMS` (`sha256sum -c SHA256SUMS`).
 

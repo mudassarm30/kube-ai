@@ -56,3 +56,4 @@ The first prompt offers to download a local model (no account needed). To use a 
   typed `yes`. Keep it that way: a change must never lower the risk kube detects for a command (`risk.go`).
 - **Tests.** Add or update tests with each change and run `go test ./...` and `gofmt -l .` before you push.
 - Keep PRs small and focused, with a short description of what changed and why.
+- By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

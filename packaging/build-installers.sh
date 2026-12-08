@@ -35,7 +35,7 @@ for arch in amd64 arm64; do
   t=$(mktemp -d); d="$t/kube-shell-$VERSION"
   mkdir -p "$d"
   cp "dist/kube-linux-$arch" "$d/kube"
-  cp packaging/linux/kube-shell.desktop packaging/assets/kube-shell-256.png README.md "$d/"
+  cp packaging/linux/kube-shell.desktop packaging/assets/kube-shell-256.png README.md LICENSE "$d/"
   cat > "$d/install.sh" <<'SH'
 #!/bin/sh
 # Installs Kube Shell for the current user: ~/.local/bin/kube and an application-menu entry.

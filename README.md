@@ -234,3 +234,7 @@ This is a prototype. Not done yet:
 - a registry of prebuilt, signed bundles;
 - SSH to remote nodes;
 - eval-driven skill checks.
+
+## License
+
+kube is open source under the [MIT License](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
