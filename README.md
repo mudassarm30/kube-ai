@@ -12,12 +12,25 @@ A terminal that speaks Kubernetes in English. A standalone project.
 | Fedora/RHEL/SUSE | `kube-shell-<v>.x86_64.rpm` | Same as the .deb. |
 | Any Linux | `kube-shell-<v>-linux-amd64.tar.gz` | Run `./install.sh`: installs to `~/.local/bin` with a menu entry. |
 
-Open **Kube Shell** from the menu. It is kube's own shell, built into the binary, so it behaves the same on every OS:
-- POSIX `sh` syntax, with variables, pipes, loops, history (↑) and Tab completion;
-- programs on your PATH run as usual;
-- on Windows, `ls`, `cat`, `grep`, `cp`, `rm` and other common commands are built in.
+Open **Kube Shell** from the menu, or run `kube`. kube is AI first, so the shell starts in **prompt mode**: just
+type what you want, with no `kube "..."` around it. Put `!` in front of a line to run it as a command, as in Claude Code:
 
-Ask in English with `kube "<what you want>"`.
+```
+⎈ kube · minikube  ~ ❯ show me every pod that is not running
+⎈ kube · minikube  ~ ❯ write a deployment yaml for redis with a service on port 6379
+⎈ kube · minikube  ~ ❯ !kubectl get pods -A | grep -v Running
+⎈ kube · minikube  ~ ❯ !
+  shell mode: lines run as commands. Type ! to go back to asking kube.
+⎈ kube · minikube  ~ $ ls *.yaml
+```
+
+- `!<command>` runs one command; `!` alone switches to **shell mode** (prompt `$`) and back.
+- `cd`, `exit` and `kube ...` lines (`kube install helm`, `kube model`) run as commands in either mode; `help` explains the modes.
+- Commands run in kube's own shell, built into the binary, so they behave the same on every OS: POSIX `sh` syntax
+  with variables, pipes and loops; programs on your PATH run as usual; on Windows `ls`, `cat`, `grep`, `cp`, `rm` and
+  other common commands are built in. History (↑) and Tab completion work in both modes.
+
+Outside the Kube Shell, ask with `kube "<what you want>"`.
 
 ```
 kube                                   # open the Kube Shell (built in; `kube shell --system` uses your own shell)

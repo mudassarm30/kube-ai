@@ -35,7 +35,7 @@ var version = "0.1.0-dev"
 const usage = `kube %s — Kubernetes in English
 
 Usage:
-  kube                              start the Kube Shell (built in; same on every OS)
+  kube                              start the Kube Shell: type in English, !<command> runs a command
   kube shell --system               start your system shell with kube on PATH instead
   kube "<prompt>"                   plan and run a task, e.g. kube "install kubeadm"
   kube install <tool>[@version]     install a tool + its knowledge bundle (%s)

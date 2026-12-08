@@ -69,8 +69,8 @@ func execWith(next interp.ExecHandlerFunc, interactive bool) interp.ExecHandlerF
 		err := next(ctx, args)
 		if interactive && !strings.ContainsAny(args[0], `/\`) {
 			if _, lookErr := interp.LookPathDir(hc.Dir, hc.Env, args[0]); lookErr != nil {
-				// probably English typed at the prompt: show how to ask kube
-				fmt.Fprintf(hc.Stderr, "To ask kube, put kube first: kube %s\n", strconv.Quote(strings.Join(args, " ")))
+				// probably English typed as a command: show how to ask kube
+				fmt.Fprintf(hc.Stderr, "To ask kube in English, type it without \"!\" in prompt mode (! switches modes), or: kube %s\n", strconv.Quote(strings.Join(args, " ")))
 			}
 		}
 		return err
@@ -141,12 +141,14 @@ func REPL() error {
 	hist := loadHistory()
 	var buf strings.Builder
 	lastOK := true
+	shellMode := false
+	// The line editor records each line in history as typed ("!" included).
 	for {
-		p := prompt(r.Dir, lastOK)
+		p := prompt(r.Dir, lastOK, shellMode)
 		if buf.Len() > 0 {
 			p = ui.Dim(sym("…", ">") + " ")
 		}
-		line, err := readLine(p, hist, r.Dir)
+		line, err := readLine(p, hist, r.Dir, shellMode)
 		if errors.Is(err, io.EOF) {
 			// Ctrl+C and Ctrl+D both arrive as EOF from the line editor: drop the line, keep the shell.
 			if buf.Len() > 0 {
@@ -159,22 +161,49 @@ func REPL() error {
 		if err != nil {
 			return err
 		}
-		buf.WriteString(line)
+		var src string
+		if buf.Len() > 0 {
+			src = line // continuing a shell command over several lines
+		} else {
+			act, text := route(line, shellMode)
+			switch act {
+			case nothing:
+				continue
+			case showHelp:
+				modeHelp()
+				continue
+			case toggleMode:
+				shellMode = !shellMode
+				if shellMode {
+					fmt.Println(ui.Dim("  shell mode: lines run as commands. Type ! to go back to asking kube."))
+				} else {
+					fmt.Println(ui.Dim("  prompt mode: type what you want in English; !<command> runs a command."))
+				}
+				continue
+			case askKube:
+				src = askScript(text)
+			case runShell:
+				if text == "" {
+					continue
+				}
+				src = text
+			}
+		}
+		buf.WriteString(src)
 		buf.WriteByte('\n')
 		prog, err := syntax.NewParser().Parse(strings.NewReader(buf.String()), "")
 		if syntax.IsIncomplete(err) {
 			continue
 		}
-		src := strings.TrimSpace(buf.String())
+		whole := strings.TrimSpace(buf.String())
 		buf.Reset()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
 		}
-		if src == "" {
+		if whole == "" {
 			continue
 		}
-		hist.Add(src)
 		err = r.Run(context.Background(), prog)
 		var es interp.ExitStatus
 		lastOK = err == nil || (errors.As(err, &es) && es == 0)
@@ -184,7 +213,7 @@ func REPL() error {
 	}
 }
 
-func readLine(prompt string, hist *history, dir string) (string, error) {
+func readLine(prompt string, hist *history, dir string, shellMode bool) (string, error) {
 	fd := int(os.Stdin.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {
@@ -200,7 +229,7 @@ func readLine(prompt string, hist *history, dir string) (string, error) {
 		if key != '\t' {
 			return "", 0, false
 		}
-		return complete(line, pos, dir)
+		return complete(line, pos, dir, shellMode)
 	}
 	// Some terminals (and pseudo-terminals) report 0x0; the editor then wraps after every character.
 	w, h, err := term.GetSize(fd)
@@ -212,12 +241,22 @@ func readLine(prompt string, hist *history, dir string) (string, error) {
 }
 
 // complete does file-name completion on the last word (and command names for the first word).
-func complete(line string, pos int, dir string) (string, int, bool) {
+// In prompt mode only a "!" line completes command names.
+func complete(line string, pos int, dir string, shellMode bool) (string, int, bool) {
 	head, tailPart := line[:pos], line[pos:]
 	start := strings.LastIndexAny(head, " \t") + 1
+	cmdStart := 0
+	if strings.HasPrefix(head, "!") {
+		cmdStart = 1
+		if start == 0 {
+			start = 1
+		}
+	} else if !shellMode {
+		cmdStart = -1
+	}
 	word := head[start:]
 	var cands []string
-	if start == 0 && !strings.ContainsAny(word, `/\`) {
+	if start == cmdStart && !strings.ContainsAny(word, `/\`) {
 		cands = commandNames(word)
 	} else {
 		cands = fileNames(dir, word)

@@ -15,7 +15,7 @@ answered with these commands.
 
 ## Commands
 
-- `kube "<request>"` ask in English
+- `kube "<request>"` ask in English; inside the Kube Shell (`kube` with no arguments) just type the request, `!<command>` runs a command and `!` alone switches between prompt mode and shell mode
 - `kube install <tool>` install and learn a tool (kubectl, kubeadm, kubelet, kind, minikube, helm)
 - `kube tools` what kube has installed and learned
 - `kube search <words>` search what kube has learned

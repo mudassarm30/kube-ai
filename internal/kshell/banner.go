@@ -94,7 +94,8 @@ func banner() {
 		firstRun()
 		_ = os.WriteFile(welcome, []byte(Version+"\n"), 0o644)
 	} else {
-		fmt.Println("  " + ui.Dim("Try ") + ui.Brand(`kube "show me every pod that is not running"`) + ui.Dim("  ·  kube help  ·  exit"))
+		fmt.Println("  " + ui.Dim("Just type what you want, e.g. ") + ui.Brand("show me every pod that is not running"))
+		fmt.Println("  " + ui.Brand("!") + ui.Dim("<command> runs a command  ·  ") + ui.Brand("!") + ui.Dim(" alone switches to shell mode  ·  help  ·  exit"))
 		fmt.Println()
 	}
 }
@@ -137,17 +138,17 @@ func offerBrain() {
 func firstRun() {
 	fmt.Println("  " + ui.Bold("Welcome! A few things to try:"))
 	tips := [][2]string{
-		{`kube "create a local test cluster"`, "kube installs what it needs, then plans it"},
-		{`kube "deploy nginx with 3 replicas"`, "every plan is shown before anything runs"},
-		{`kube "why is my pod crashing"`, "reads logs and events for you"},
-		{`kube install helm`, "teach kube a tool ahead of time"},
+		{`create a local test cluster`, "kube installs what it needs, then plans it"},
+		{`deploy nginx with 3 replicas`, "every plan is shown before anything runs"},
+		{`why is my pod crashing`, "reads logs and events for you"},
+		{`!kubectl get pods -A`, "! runs a command; ! alone switches to shell mode"},
 		{`kube search rolling update`, "look things up in what kube has learned"},
 	}
 	for _, t := range tips {
 		fmt.Printf("    %s  %s\n", ui.Brand(fmt.Sprintf("%-38s", t[0])), ui.Dim(t[1]))
 	}
 	fmt.Println()
-	fmt.Println("  " + ui.Dim("Normal commands work too: ls, cd, cat, grep, pipes, loops, history (↑) and Tab completion."))
+	fmt.Println("  " + ui.Dim("Just type in English: no kube \"...\" needed. Commands start with ! (!ls, !cat x | grep y); cd, kube and exit work as they are."))
 	fmt.Println()
 }
 
@@ -227,8 +228,8 @@ func kubeContext() string {
 	return ""
 }
 
-// prompt draws:  ⎈ kube · <cluster>  <dir> ❯
-func prompt(dir string, lastOK bool) string {
+// prompt draws:  ⎈ kube · <cluster>  <dir> ❯   (in shell mode the arrow is a $)
+func prompt(dir string, lastOK, shellMode bool) string {
 	home, _ := os.UserHomeDir()
 	if home != "" && strings.HasPrefix(dir, home) {
 		dir = "~" + strings.TrimPrefix(dir, home)
@@ -240,6 +241,9 @@ func prompt(dir string, lastOK bool) string {
 	}
 	b.WriteString("  " + ui.Blue(filepath.ToSlash(dir)) + " ")
 	arrow := sym("❯", ">")
+	if shellMode {
+		arrow = "$"
+	}
 	if lastOK {
 		b.WriteString(ui.Green(arrow))
 	} else {
