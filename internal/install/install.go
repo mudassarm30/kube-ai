@@ -59,6 +59,19 @@ func InstallFor(spec, reason string, withDocs bool) error {
 	if err != nil {
 		return err
 	}
+	if _, ok := lf.Tools[name]; !ok && version == "" {
+		// Already on PATH (installed by a package manager, say): use it rather than download a second copy.
+		if p, err := exec.LookPath(name); err == nil {
+			if v := Detect(r, p); v != "" {
+				lf.Tools[name] = lock.Tool{Name: name, Version: v, Path: p, Source: "adopted", InstalledAt: time.Now().UTC()}
+				if err := lf.Save(); err != nil {
+					return err
+				}
+				ui.Info("%s %s %s is already installed at %s; kube will use it.", ui.Green("●"), name, v, p)
+				return EnsureBundle(name, withDocs)
+			}
+		}
+	}
 	if version == "" && r.SameVersion {
 		// Keep Kubernetes components on one version: follow an installed sibling.
 		for _, dep := range r.Requires {

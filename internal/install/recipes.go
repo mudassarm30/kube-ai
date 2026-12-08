@@ -141,6 +141,26 @@ var Recipes = map[string]*Recipe{
 			Pages:   []string{"site/content/docs/user/quick-start.md", "site/content/docs/user/configuration.md"},
 		},
 	},
+	"minikube": {
+		Name: "minikube", Description: "Runs a local Kubernetes cluster (needs Docker, Podman or a VM driver)",
+		Needs: []Prereq{{Name: "Docker", AnyOf: []string{"docker", "podman"},
+			Running: [][]string{{"docker", "info"}, {"podman", "info"}}}},
+		VersionArgs: []string{"version", "--short"},
+		Latest:      func() (string, error) { return "v1.37.0", nil }, // pinned; override with minikube@<version>
+		Artifact: func(v, goos, goarch string) Artifact {
+			file := fmt.Sprintf("minikube-%s-%s", goos, goarch)
+			if goos == "windows" {
+				file += ".exe"
+			}
+			u := fmt.Sprintf("https://github.com/kubernetes/minikube/releases/download/%s/%s", v, file)
+			return Artifact{URL: u, SHAURL: u + ".sha256", FileName: file}
+		},
+		Docs: DocSet{
+			RawBase: "https://raw.githubusercontent.com/kubernetes/minikube",
+			Refs:    func(v string) []string { return []string{v, "master"} },
+			Pages:   []string{"site/content/en/docs/start/_index.md", "site/content/en/docs/commands/start.md", "site/content/en/docs/handbook/controls.md"},
+		},
+	},
 	"helm": {
 		Name: "helm", Description: "Kubernetes package manager",
 		VersionArgs: []string{"version", "--short"},
@@ -172,7 +192,7 @@ func (r *Recipe) Supported(goos string) bool {
 
 // Names lists the known recipes.
 func Names() []string {
-	return []string{"kubectl", "kubeadm", "kubelet", "kind", "helm"}
+	return []string{"kubectl", "kubeadm", "kubelet", "kind", "minikube", "helm"}
 }
 
 var _ = runtime.GOOS

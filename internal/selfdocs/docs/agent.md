@@ -16,7 +16,7 @@ answered with these commands.
 ## Commands
 
 - `kube "<request>"` ask in English
-- `kube install <tool>` install and learn a tool (kubectl, kubeadm, kubelet, kind, helm)
+- `kube install <tool>` install and learn a tool (kubectl, kubeadm, kubelet, kind, minikube, helm)
 - `kube tools` what kube has installed and learned
 - `kube search <words>` search what kube has learned
 - `kube bundle build <tool>` relearn a tool; `kube bundle learn <tool>` have the brain write skills

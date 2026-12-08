@@ -150,7 +150,7 @@ written while a tool installs.
 
 Some failures have nothing to do with the plan, and kube never "repairs" those by rewriting commands:
 - **Before running a plan,** kube checks that every program it uses is installed, and that prerequisites are in
-  place: kind needs Docker or Podman installed and running.
+  place: kind and minikube need Docker or Podman installed and running.
 - **When a command fails,** kube sorts the failure into one of these:
   - a program is missing;
   - Docker isn't running;
