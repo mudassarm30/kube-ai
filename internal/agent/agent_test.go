@@ -206,3 +206,29 @@ func TestTidyDropsVerbosity(t *testing.T) {
 		t.Fatal("asked-for verbosity dropped")
 	}
 }
+
+func TestJoinBareFilter(t *testing.T) {
+	// seen with the 7B brain: a pipeline split into two steps
+	p := &Plan{Steps: []Step{
+		{Command: "kubectl get nodes -o wide", Risk: RiskRead},
+		{Command: "grep -c 'Ready=True'", Risk: RiskChange},
+	}}
+	if !joinStdin(p) || len(p.Steps) != 1 || p.Steps[0].Command != "kubectl get nodes -o wide | grep -c 'Ready=True'" {
+		t.Fatalf("not joined: %+v", p.Steps)
+	}
+	if Classify(p.Steps[0].Command, p.Steps[0].Risk) != RiskRead {
+		t.Errorf("joined read pipeline should be a read")
+	}
+	for _, c := range []string{"wc -l", "head -n 5", "sort", "jq .items", "tr -d ' '"} {
+		if !bareFilter(c) {
+			t.Errorf("%q should be a bare filter", c)
+		}
+	}
+	t.Chdir(t.TempDir())
+	os.WriteFile("pods.txt", []byte("x"), 0o644)
+	for _, c := range []string{"grep Ready pods.txt", "grep Ready pods.txt", "wc -l pods.txt", "grep -c x | wc", "sort pods.txt", "kubectl get pods", "grep pods.txt"} {
+		if bareFilter(c) {
+			t.Errorf("%q is not a bare filter", c)
+		}
+	}
+}

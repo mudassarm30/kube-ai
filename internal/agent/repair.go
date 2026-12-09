@@ -257,13 +257,16 @@ func joinStdin(p *Plan) bool {
 	changed := false
 	for i := 0; i+1 < len(p.Steps); i++ {
 		a, b := p.Steps[i], p.Steps[i+1]
-		if !writesYAMLRe.MatchString(a.Command) || strings.Contains(a.Command, "|") ||
-			!readsStdinRe.MatchString(b.Command) || strings.Contains(b.Command, "|") {
+		yamlToApply := writesYAMLRe.MatchString(a.Command) && !strings.Contains(a.Command, "|") &&
+			readsStdinRe.MatchString(b.Command) && !strings.Contains(b.Command, "|")
+		// "kubectl get nodes" then "grep -c Ready": a filter on its own has no input
+		outputToFilter := bareFilter(b.Command) && !strings.Contains(a.Command, "<<") && !strings.Contains(a.Command, ">")
+		if !yamlToApply && !outputToFilter {
 			continue
 		}
 		risk := b.Risk
-		if rank[a.Risk] > rank[risk] {
-			risk = a.Risk
+		if rank[a.Risk] > rank[risk] || outputToFilter {
+			risk = a.Risk // a filter adds no risk of its own (Classify still checks the whole line)
 		}
 		joined := Step{Command: strings.TrimSpace(a.Command) + " | " + strings.TrimSpace(b.Command), Why: b.Why, Risk: risk}
 		p.Steps = append(append(p.Steps[:i:i], joined), p.Steps[i+2:]...)
@@ -271,6 +274,41 @@ func joinStdin(p *Plan) bool {
 	}
 	return changed
 }
+
+var filterNameRe = regexp.MustCompile(`^(grep|egrep|wc|head|tail|sort|uniq|cut|jq|column|tr|nl)$`)
+
+// bareFilter reports whether a step is only a text filter with nothing to read:
+// no file argument, no pipe. grep and jq take one non-flag argument (the pattern);
+// the others take none but numbers.
+func bareFilter(cmd string) bool {
+	if strings.ContainsAny(cmd, "|;&<>\n") {
+		return false
+	}
+	f := strings.Fields(cmd)
+	if len(f) == 0 || !filterNameRe.MatchString(f[0]) {
+		return false
+	}
+	var args []string
+	for _, a := range f[1:] {
+		if !strings.HasPrefix(a, "-") {
+			args = append(args, a)
+		}
+	}
+	switch f[0] {
+	case "grep", "egrep", "jq":
+		return len(args) <= 1 && !(len(args) == 1 && fileExists(strings.Trim(args[0], `'"`)))
+	case "tr", "cut":
+		return true // tr's sets and cut's lists are not files
+	}
+	for _, a := range args {
+		if strings.Trim(a, "0123456789") != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 var (
 	commandLineRe = regexp.MustCompile(`^\s*(kube|kubectl|helm|kubeadm)\s+[a-z][\w-]*`)

@@ -3,7 +3,7 @@
   {"cmd": "kube", "after": 4.0},
 
   {"marker": "2|Type in plain English~no kube \"...\" around it"},
-  {"cmd": "how many nodes does my cluster have?", "after": 3.5},
+  {"cmd": "show me the nodes in my cluster", "after": 3.5},
 
   {"marker": "3|Changes still wait for your yes~a plan first, then it runs"},
   {"cmd": "scale web to 3 replicas", "answers": ["y"], "after": 3.5},
