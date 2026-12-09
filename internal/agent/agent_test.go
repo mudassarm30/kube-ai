@@ -136,7 +136,7 @@ func TestTidyPlan(t *testing.T) {
 	if p.Question != "" || len(p.Steps) != 1 || p.Steps[0].Command != "kubectl get nodes -o wide | grep -c Ready" {
 		t.Fatalf("question: %+v", p)
 	}
-	// with steps: the question is dropped, port-forward is dropped, kube install kept
+	// with steps: the question is dropped, port-forward is dropped, -w is removed, kube install kept
 	p = &Plan{Question: "kube create deployment web\nkube port-forw", Steps: []Step{
 		{Command: "kube install kubectl"},
 		{Command: "kubectl create deployment web --image=nginx:1.27 --replicas=3"},
@@ -144,8 +144,24 @@ func TestTidyPlan(t *testing.T) {
 		{Command: "kubectl get pods -w"},
 	}}
 	tidyPlan(p, "create a deployment named web with nginx:1.27 and 3 replicas")
-	if p.Question != "" || len(p.Steps) != 2 || p.Steps[0].Command != "kube install kubectl" {
+	if p.Question != "" || len(p.Steps) != 3 || p.Steps[0].Command != "kube install kubectl" || p.Steps[2].Command != "kubectl get pods" {
 		t.Fatalf("steps: %+v", p)
+	}
+	// a step with --watch keeps its work; a scratch file nobody asked for goes (seen with the 7B brain)
+	p = &Plan{Steps: []Step{
+		{Command: "kubectl scale deployment web --replicas=3 -n default --timeout=120s --watch --output=yaml > scale_output.yaml"},
+		{Command: "cat scale_output.yaml"},
+		{Command: "rm scale_output.yaml"},
+	}}
+	tidyPlan(p, "scale web to 3 replicas")
+	if len(p.Steps) != 1 || p.Steps[0].Command != "kubectl scale deployment web --replicas=3 -n default --timeout=120s" {
+		t.Fatalf("scale: %+v", p.Steps)
+	}
+	// logs -f loses -f; a file the user named stays
+	p = &Plan{Steps: []Step{{Command: "kubectl logs deploy/web -f"}, {Command: "kubectl get deploy web -o yaml > web.yaml"}, {Command: "cat web.yaml"}}}
+	tidyPlan(p, "show web's logs and save its yaml to web.yaml")
+	if len(p.Steps) != 3 || p.Steps[0].Command != "kubectl logs deploy/web" || p.Steps[1].Command != "kubectl get deploy web -o yaml > web.yaml" {
+		t.Fatalf("logs/named file: %+v", p.Steps)
 	}
 	// asked for: kept
 	p = &Plan{Steps: []Step{{Command: "kubectl port-forward service/web 8080:80"}}}

@@ -277,9 +277,17 @@ var (
 	// "kube get pods": the brain meant kubectl (kube's own subcommands are kept)
 	kubeAsKubectlRe = regexp.MustCompile(`^\s*kube\s+(get|describe|create|apply|delete|scale|rollout|logs|exec|expose|set|label|annotate|patch|edit|top|port-forward|config|cluster-info|explain|run|cordon|uncordon|drain|taint|wait|diff|replace|autoscale|api-resources|version)\b`)
 	neverEndsRe     = regexp.MustCompile(`\b(port-forward|attach|proxy)\b|\s(-w|--watch|--watch-only)(\s|=|$)|\blogs\b.*\s(-f|--follow)(\s|=|$)`)
-	verbosityRe     = regexp.MustCompile(`\s(-v|--v)(=|\s+)\d+\b`)
-	asksVerboseRe   = regexp.MustCompile(`(?i)\b(verbose|verbosity|debug)\b`)
-	asksToWatchRe   = regexp.MustCompile(`(?i)\b(port[- ]?forward|forward|watch|follow|stream|tail|attach|proxy)\b`)
+	// commands that only exist to run until stopped; anything else just loses its watch/follow flag
+	foreverRe   = regexp.MustCompile(`\b(port-forward|attach|proxy)\b`)
+	watchFlagRe = regexp.MustCompile(`\s(-w|--watch|--watch-only)(=(true|false))?(\s|$)`)
+	followRe    = regexp.MustCompile(`\s(-f|--follow)(=(true|false))?(\s|$)`)
+	logsRe      = regexp.MustCompile(`\blogs\b`)
+	// "> file" at the end of a command, and -o yaml/json: output saved to a scratch file
+	redirectRe    = regexp.MustCompile(`\s*>\s*([\w./-]+)\s*$`)
+	outputRe      = regexp.MustCompile(`\s(-o|--output)(=|\s+)(yaml|json)\b`)
+	verbosityRe   = regexp.MustCompile(`\s(-v|--v)(=|\s+)\d+\b`)
+	asksVerboseRe = regexp.MustCompile(`(?i)\b(verbose|verbosity|debug)\b`)
+	asksToWatchRe = regexp.MustCompile(`(?i)\b(port[- ]?forward|forward|watch|follow|stream|tail|attach|proxy)\b`)
 )
 
 // tidyPlan repairs what small models often get wrong in a plan's shape, before any check:
@@ -307,12 +315,63 @@ func tidyPlan(p *Plan, prompt string) {
 			s.Command = verbosityRe.ReplaceAllString(s.Command, "") // debug logging nobody asked for
 		}
 		if neverEndsRe.MatchString(s.Command) && !asksToWatchRe.MatchString(prompt) {
-			ui.Detail("dropped %q: it never finishes, and the request did not ask for it", s.Command)
-			continue
+			if foreverRe.MatchString(s.Command) {
+				ui.Detail("dropped %q: it never finishes, and the request did not ask for it", s.Command)
+				continue
+			}
+			// "kubectl scale ... --watch": the step is wanted, the watching is not
+			c := watchFlagRe.ReplaceAllString(s.Command, " ")
+			if logsRe.MatchString(c) {
+				c = followRe.ReplaceAllString(c, " ")
+			}
+			ui.Detail("removed watching from %q: the request did not ask to watch", s.Command)
+			s.Command = strings.Join(strings.Fields(c), " ")
 		}
 		keep = append(keep, s)
 	}
-	p.Steps = keep
+	p.Steps = dropScratchFiles(keep, prompt)
+}
+
+var scratchUseRe = regexp.MustCompile(`^\s*(cat|rm(\s+-f)?)\s+(\S+)\s*$`)
+
+// dropScratchFiles undoes a pattern small models like: save a command's output to a
+// file nobody asked for ("... -o yaml > out.yaml"), then cat it and rm it. The command
+// runs on its own instead, and its output is shown directly.
+func dropScratchFiles(steps []Step, prompt string) []Step {
+	for i := 0; i < len(steps); i++ {
+		m := redirectRe.FindStringSubmatch(steps[i].Command)
+		if m == nil || strings.Contains(prompt, m[1]) || strings.Contains(prompt, filepath.Base(m[1])) {
+			continue
+		}
+		file := m[1]
+		uses := map[int]bool{}
+		onlyScratch := true
+		for j := i + 1; j < len(steps); j++ {
+			if !strings.Contains(steps[j].Command, file) {
+				continue
+			}
+			if u := scratchUseRe.FindStringSubmatch(steps[j].Command); u != nil && u[3] == file {
+				uses[j] = true
+			} else {
+				onlyScratch = false
+			}
+		}
+		if !onlyScratch {
+			continue
+		}
+		c := redirectRe.ReplaceAllString(steps[i].Command, "")
+		c = outputRe.ReplaceAllString(c, "")
+		ui.Detail("ran %q without the scratch file %s", c, file)
+		steps[i].Command = strings.TrimSpace(c)
+		var keep []Step
+		for j, s := range steps {
+			if !uses[j] {
+				keep = append(keep, s)
+			}
+		}
+		steps = keep
+	}
+	return steps
 }
 
 const fileTool = "files" // Issue.Tool for files a plan reads that are not there
