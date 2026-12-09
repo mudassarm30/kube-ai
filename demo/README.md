@@ -58,3 +58,9 @@ answers appear, which `soundtrack.py` follows.
 
 Before you record with a hosted model, check that no key is shown: `kube model` prints only whether a key is set,
 never the key itself. Keys live in `~/.kube-ai/credentials-*`, never in this repository.
+
+## The prompt-mode video
+
+`demo-prompt-mode.json` records inside the Kube Shell (the recorder recognizes its prompt), with
+`narration-prompt-mode.json`, `cards-prompt-mode.json` (title and end cards, passed as `CARDS=`) and
+`thumbnail-prompt-mode.py`.

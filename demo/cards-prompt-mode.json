@@ -1,6 +1,6 @@
 {
  "title": [
-  ["⎈ kube · demo  ~ ❯ show me the nodes in my cluster", 40, false, [150, 200, 255]],
+  ["❯ show me the nodes in my cluster", 40, false, [150, 200, 255]],
   ["kube 0.1.15", 130, true, [255, 255, 255]],
   ["Prompt mode: just type what you want", 52, false, [220, 230, 245]],
   ["Plain English by default  ·  ! runs a command  ·  ! alone switches to shell mode", 34, false, [150, 170, 205]]
