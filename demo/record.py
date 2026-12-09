@@ -74,9 +74,14 @@ def type_text(text, cps=16):
         wait_quiet(1.0 / cps * (1.6 if ch == " " else 1.0))
 
 
+# bash's prompt, or the Kube Shell's ("⎈ kube · <cluster>  <dir> ❯", "$" in its shell mode)
+PROMPT_RE = re.compile(PS1_MARK + r".*\$$|⎈ kube.*[❯$]$")
+
+
 def prompt_shown():
-    tail = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", buf[-300:])
-    return tail.rstrip().endswith("$") and PS1_MARK in tail.splitlines()[-1] if tail.strip() else False
+    tail = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", buf[-300:]).replace("\r", "\n")
+    lines = [l for l in tail.splitlines() if l.strip()]
+    return bool(lines) and bool(PROMPT_RE.search(lines[-1].rstrip()))
 
 
 ANSWER_RE = re.compile(r"\[(Y/n|y/N)\]\s*$|Type .*yes.* to continue: ?$")
@@ -124,7 +129,7 @@ for step in SCRIPT:
             continue
         mark = len(events)
         events.append([now(), "m", step["marker"]])
-        os.write(fd, b"\x0c")  # Ctrl-L: bash clears the screen and redraws its prompt
+        os.write(fd, b"\x0c")  # Ctrl-L: bash (or the Kube Shell) clears the screen and redraws its prompt
         wait_quiet(1.2)
         continue
     if ONLY and scene not in ONLY:

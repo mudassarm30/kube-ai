@@ -148,7 +148,7 @@ func firstRun() {
 		fmt.Printf("    %s  %s\n", ui.Brand(fmt.Sprintf("%-38s", t[0])), ui.Dim(t[1]))
 	}
 	fmt.Println()
-	fmt.Println("  " + ui.Dim("Just type in English: no kube \"...\" needed. Commands start with ! (!ls, !cat x | grep y); cd, kube and exit work as they are."))
+	fmt.Println("  " + ui.Dim("Just type in English, no kube \"...\" needed. Start a command with ! (!ls); cd, kube and exit work as they are."))
 	fmt.Println()
 }
 

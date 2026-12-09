@@ -1,0 +1,22 @@
+[
+  {"marker": "1|Just run kube~the Kube Shell opens in prompt mode"},
+  {"cmd": "kube", "after": 4.0},
+
+  {"marker": "2|Type in plain English~no kube \"...\" around it"},
+  {"cmd": "how many nodes does my cluster have?", "after": 3.5},
+
+  {"marker": "3|Changes still wait for your yes~a plan first, then it runs"},
+  {"cmd": "scale web to 3 replicas", "answers": ["y"], "after": 3.5},
+
+  {"marker": "4|! runs a command~like in Claude Code"},
+  {"cmd": "!kubectl get deployments", "after": 3.0},
+
+  {"marker": "5|! alone switches to shell mode~and ! switches back"},
+  {"cmd": "!", "after": 1.2},
+  {"cmd": "ls *.yaml", "after": 1.2},
+  {"cmd": "grep image: redis-deployment.yaml", "after": 1.5},
+  {"cmd": "!", "after": 2.0},
+
+  {"marker": "6|Back to English"},
+  {"cmd": "show me all deployments and pods", "after": 5.0}
+]

@@ -1,0 +1,12 @@
+{
+ "title": "New in kube: prompt mode. Just type what you want.",
+ "scenes": [
+  "kube is AI first. Run kube on its own, and the Kube Shell opens, ready for plain English.",
+  "No more kube, quote, prompt, quote. Just ask your question, and kube runs read-only commands to answer it.",
+  "Changes work the same way. kube shows you the plan first, and nothing happens until you say yes.",
+  "Need a command? Start the line with an exclamation mark, just like in Claude Code.",
+  "Type the exclamation mark on its own, and you're in shell mode, where every line is a command. Type it again to go back.",
+  "And you're back to plain English."
+ ],
+ "end": "kube is open source. Update to zero point one fifteen, try prompt mode, and help make it better."
+}

@@ -323,13 +323,15 @@ def card(lines_spec, sub=None):
     return img
 
 
-TITLE = card([
+# CARDS: a JSON file with "title" and "end" lists of [text, size, bold, [r, g, b]] to replace the cards below
+_cards = json.load(open(os.environ["CARDS"])) if os.environ.get("CARDS") else {}
+TITLE = card([tuple(x) for x in _cards["title"]]) if "title" in _cards else card([
     ("$ kube \"what is a configmap?\"", 40, False, (150, 200, 255)),
     ("kube", 150, True, (255, 255, 255)),
     ("Kubernetes in plain English — an open-source CLI", 48, False, (220, 230, 245)),
     ("Ask questions · run tasks safely · write YAML that the cluster accepts", 34, False, (150, 170, 205)),
 ])
-END = card([
+END = card([tuple(x) for x in _cards["end"]]) if "end" in _cards else card([
     ("Open source · built in Go · runs on Linux, macOS and Windows", 36, False, (170, 190, 220)),
     ("github.com/mudassarm30/kube-ai", 72, True, (255, 255, 255)),
     ("Contributions welcome: providers · safety checks · YAML · packaging · docs", 34, False, (150, 200, 255)),

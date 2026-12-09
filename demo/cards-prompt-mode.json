@@ -1,0 +1,14 @@
+{
+ "title": [
+  ["⎈ kube · demo  ~ ❯ how many nodes does my cluster have?", 40, false, [150, 200, 255]],
+  ["kube 0.1.15", 130, true, [255, 255, 255]],
+  ["Prompt mode: just type what you want", 52, false, [220, 230, 245]],
+  ["Plain English by default  ·  ! runs a command  ·  ! alone switches to shell mode", 34, false, [150, 170, 205]]
+ ],
+ "end": [
+  ["Open source · built in Go · runs on Linux, macOS and Windows", 36, false, [170, 190, 220]],
+  ["github.com/mudassarm30/kube-ai", 72, true, [255, 255, 255]],
+  ["Contributions welcome: providers · safety checks · YAML · packaging · docs", 34, false, [150, 200, 255]],
+  ["★  Star it, try it, open an issue or a PR", 44, true, [250, 204, 21]]
+ ]
+}
