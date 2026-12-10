@@ -68,6 +68,7 @@ Data folder: %s
 `
 
 func main() {
+	reexecUnderWinpty(os.Args[1:]) // Git Bash / tmux on Windows: run under winpty
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "kube:", err)
 		os.Exit(1)
